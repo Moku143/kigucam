@@ -9,10 +9,14 @@ name: TestFlight
 # TEAM, KEY and ISS are identifiers, not secrets: they do nothing without the .p8 file.
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'macos-26, or macos-15 when macos-26 has no machines free'
+        default: macos-26
 
 jobs:
   upload:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 45
     env:
       TEAM: 9865Z67LR4
