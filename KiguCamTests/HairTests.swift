@@ -7,17 +7,17 @@ final class HairTests: XCTestCase {
     private let face = FacePoints(leftEye: CGPoint(x: 42, y: 44), rightEye: CGPoint(x: 54, y: 44), nose: CGPoint(x: 48, y: 52),
                                   mouth: CGPoint(x: 48, y: 58), chin: CGPoint(x: 48, y: 65))
 
-    /// A head with black hair round it and two strands hanging down to row 86, over a shirt that starts at row 92.
-    /// The model is sure of the hair down to row 70, half believes in it down to row 80, and has lost the ends.
-    private func scene(shirt: [UInt8]) -> (rgba: [UInt8], chance: [UInt8], isHair: [Bool]) {
+    /// A head with black hair round it and two strands hanging down to row 85, over a shirt.
+    /// The model is sure of the hair down to row `sure`, half believes in it down to row `half`, and has all but lost the rest.
+    private func scene(shirt: [UInt8], from top: Int = 92, sure: Int = 72, half: Int = 82, shirtChance: UInt8 = 0) -> (rgba: [UInt8], chance: [UInt8], isHair: [Bool]) {
         var rgba = [UInt8](), chance = [UInt8](), isHair = [Bool]()
         for y in 0..<height {
             for x in 0..<width {
                 func inside(_ cx: Double, _ cy: Double, _ rx: Double, _ ry: Double) -> Bool { pow((Double(x) - cx) / rx, 2) + pow((Double(y) - cy) / ry, 2) < 1 }
-                let isFace = inside(48, 48, 13, 17), isNeck = (43...53).contains(x) && (62..<92).contains(y)
-                let hair = !isFace && !isNeck && (inside(48, 44, 20, 24) || ((28...38).contains(x) || (58...68).contains(x)) && (44...86).contains(y))
-                rgba += (hair ? black : isFace || isNeck ? skin : y >= 92 ? shirt : green) + [255]
-                chance.append(!hair ? 0 : y < 70 ? 230 : y < 80 ? 60 : 0)
+                let isFace = inside(48, 48, 13, 17), isNeck = (43...53).contains(x) && (62..<top).contains(y)
+                let hair = !isFace && !isNeck && (inside(48, 44, 20, 24) || ((28...38).contains(x) || (58...68).contains(x)) && (44...85).contains(y))
+                rgba += (hair ? black : isFace || isNeck ? skin : y >= top ? shirt : green) + [255]
+                chance.append(hair ? (y < sure ? 230 : y < half ? 60 : 5) : y >= top ? shirtChance : 0)
                 isHair.append(hair)
             }
         }
@@ -39,12 +39,17 @@ final class HairTests: XCTestCase {
         XCTAssertLessThan(gap(colour(patch, 48, 22), green), 30)                         // the top of the head
     }
 
+    /// A black shirt right under black hair. Where the model is sure there is no hair, nothing is taken; where it is
+    /// not, a strip of the shirt goes along, but no more than a strip.
     func testClothesOfTheHairsColourAreNotTakenAlong() throws {
-        let (rgba, chance, _) = scene(shirt: black)
-        let patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face]))
-        for (x, y) in [(33, 104), (48, 110), (10, 120), (86, 100)] {
-            XCTAssertEqual(patch.cover[y * width + x], 0, "\(x), \(y)")
-        }
+        let (rgba, sure, _) = scene(shirt: black, from: 86, sure: 75, half: 86)
+        let exact = try XCTUnwrap(HairPatch(rgba: rgba, chance: sure, width: width, height: height, faces: [face]))
+        for (x, y) in [(33, 92), (48, 110), (10, 120)] { XCTAssertEqual(exact.cover[y * width + x], 0, "\(x), \(y)") }
+
+        let unsure = scene(shirt: black, from: 86, sure: 75, half: 86, shirtChance: 6).chance
+        let patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: unsure, width: width, height: height, faces: [face]))
+        XCTAssertEqual(patch.cover[88 * width + 33], 255)
+        for (x, y) in [(33, 100), (48, 110), (10, 120), (86, 100)] { XCTAssertEqual(patch.cover[y * width + x], 0, "\(x), \(y)") }
     }
 
     func testVideoKeepsCoveringForAMomentWhatItCoveredBefore() throws {

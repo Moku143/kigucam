@@ -62,7 +62,13 @@ struct HairPatch: Equatable {
                 let d = (c - skin) / SIMD3(40, 10, 10)
                 return cheeks == 0 ? .infinity : (d * d).sum()
             }
-            let more = Self.spread(&mine, from: hair, steps: max(2, Int((0.35 * s).rounded())), xs, ys, width) {
+            func isInFace(_ i: Int) -> Bool {
+                let (dx, dy) = ((Double(i % width) - cx) / (0.7 * s), (Double(i / width) - cy - 0.2 * s) / (0.9 * s))
+                return dx * dx + dy * dy < 1
+            }
+            let more = Self.spread(&mine, from: hair, steps: max(2, Int((0.2 * s).rounded())), xs, ys, width) {
+                // not where the model is sure there is no hair, and not into the face (dark eyes and brows are not hair)
+                guard chance[$0] >= 3, !isInFace($0) else { return false }
                 let c = colour($0), gap = like.gap(c)
                 return gap < 10 && gap < skinGap(c)
             }
@@ -75,10 +81,7 @@ struct HairPatch: Equatable {
 
             // Skin is the last thing to paint hair with: the face itself, and what has its colour around it.
             for y in ys {
-                for x in xs {
-                    let (dx, dy) = ((Double(x) - cx) / (0.7 * s), (Double(y) - cy - 0.2 * s) / (0.9 * s))
-                    if dx * dx + dy * dy < 1 || skinGap(colour(y * width + x)) < 2.5 { isSkin[y * width + x] = true }
-                }
+                for i in y * width + x0..<y * width + x1 where isInFace(i) || skinGap(colour(i)) < 2.5 { isSkin[i] = true }
             }
         }
         guard largest > 0 else { return nil }
