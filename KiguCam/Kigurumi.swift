@@ -53,8 +53,9 @@ struct Kigurumi {
         follower.see(seen?.faces ?? [])
         // a face missed for a moment keeps its mask on, so its hair stays out as well
         let small = seen?.small ?? (follower.wearers.contains(where: \.isWorn) ? thumbnail(of: picture, side: 256) : nil)
-        let bare = small.flatMap { hairless(picture, $0, follower.wearers)?.bare } ?? picture
-        return dress(bare, &follower.wearers, in: mask, size: size)
+        let found = small.flatMap { hairless(picture, $0, follower.wearers, before: follower.hair) }
+        follower.hair = found?.cover ?? []
+        return dress(found?.bare ?? picture, &follower.wearers, in: mask, size: size)
     }
 
     /// Puts the mask on every wearer, people further back first, and notes on each which angle of the mask it got.
@@ -75,10 +76,10 @@ struct Kigurumi {
     // MARK: - Hair
 
     /// Paints out the own hair of everyone who wears a mask, with what is next to it.
-    private static func hairless(_ picture: CIImage, _ small: Thumbnail, _ wearers: [Wearer]) -> (bare: CIImage, hair: CIImage)? {
+    private static func hairless(_ picture: CIImage, _ small: Thumbnail, _ wearers: [Wearer], before: [UInt8] = []) -> (bare: CIImage, hair: CIImage, cover: [UInt8])? {
         let heads = wearers.filter(\.isWorn).map { small.cells($0.points) }
         guard !heads.isEmpty, let chance = HairModel.chance(of: picture, width: small.width, height: small.height),
-              let patch = HairPatch(rgba: small.rgba, chance: chance, width: small.width, height: small.height, faces: heads) else { return nil }
+              let patch = HairPatch(rgba: small.rgba, chance: chance, width: small.width, height: small.height, faces: heads, before: before) else { return nil }
         func image(_ bytes: [UInt8], _ each: Int, _ space: CGColorSpace, _ alpha: CGImageAlphaInfo) -> CGImage? {
             CGDataProvider(data: Data(bytes) as CFData).flatMap {
                 CGImage(width: patch.width, height: patch.height, bitsPerComponent: 8, bitsPerPixel: 8 * each, bytesPerRow: patch.width * each, space: space,
@@ -93,7 +94,7 @@ struct Kigurumi {
         let hair = CIImage(cgImage: cover, options: [.colorSpace: NSNull()]).clampedToExtent().transformed(by: fit).cropped(to: e)
         let bare = CIImage(cgImage: paint).clampedToExtent().transformed(by: fit)
             .applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: picture, kCIInputMaskImageKey: hair])
-        return (bare.cropped(to: e), hair)
+        return (bare.cropped(to: e), hair, patch.cover)
     }
 
     // MARK: - Faces

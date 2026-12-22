@@ -12,9 +12,10 @@ struct HairPatch: Equatable {
     /// - rgba: the small copy of the photo, sRGB, 4 bytes a cell
     /// - chance: how sure the hair model is of each cell, 0...255
     /// - faces: the faces that will wear a mask, in cells of the copy
+    /// - before: in video, the cover of the frame before
     ///
     /// Nil when there is no hair to hide.
-    init?(rgba: [UInt8], chance: [UInt8], width: Int, height: Int, faces: [FacePoints]) {
+    init?(rgba: [UInt8], chance: [UInt8], width: Int, height: Int, faces: [FacePoints], before: [UInt8] = []) {
         let count = width * height
         guard count > 0, rgba.count == count * 4, chance.count == count else { return nil }
 
@@ -83,7 +84,12 @@ struct HairPatch: Equatable {
         guard largest > 0 else { return nil }
 
         let soft = Self.blurred(solid.map { $0 ? Float(1) : 0 }, width, height, reach: max(1, Int((0.025 * largest).rounded())))
-        let cover = soft.map { UInt8(max(0, min(255, $0 * 255 + 0.5))) }
+        var cover = soft.map { UInt8(max(0, min(255, $0 * 255 + 0.5))) }
+        // Video: the model draws the edge of the hair a little differently in every frame. What was covered a moment
+        // ago stays covered for a few frames more, fading: too much cover only blurs some background, too little flickers.
+        if before.count == count {
+            for i in 0..<count where before[i] > 12 { cover[i] = max(cover[i], UInt8(Int(before[i]) * 5 / 8)) }
+        }
         self.width = width
         self.height = height
         self.cover = cover

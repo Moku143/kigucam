@@ -47,6 +47,18 @@ final class HairTests: XCTestCase {
         }
     }
 
+    func testVideoKeepsCoveringForAMomentWhatItCoveredBefore() throws {
+        let (rgba, chance, isHair) = scene(shirt: blue)
+        var before = [UInt8](repeating: 0, count: width * height)
+        for y in 100..<110 { for x in 5..<15 { before[y * width + x] = 255 } }           // on the shirt, away from the hair
+        var patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face], before: before))
+        XCTAssertEqual(patch.cover[105 * width + 10], 159)
+        XCTAssertEqual(isHair.indices.filter { isHair[$0] && patch.cover[$0] < 255 }.count, 0, "hair left uncovered")
+        XCTAssertLessThan(gap(colour(patch, 10, 105), blue), 30)                         // painted with what is around it there
+        for _ in 0..<8 { patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face], before: patch.cover)) }
+        XCTAssertEqual(patch.cover[105 * width + 10], 0)                                 // and gone a few frames later
+    }
+
     func testNoHairNoPatch() {
         let (rgba, _, _) = scene(shirt: blue)
         XCTAssertNil(HairPatch(rgba: rgba, chance: [UInt8](repeating: 0, count: width * height), width: width, height: height, faces: [face]))
