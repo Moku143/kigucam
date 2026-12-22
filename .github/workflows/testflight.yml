@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: 'macos-26, or macos-15 when macos-26 has no machines free'
+        description: 'macos-26 · macos-15 · macos-15-intel (when one has no machines free, take another)'
         default: macos-26
 
 jobs:
@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 45
     env:
       TEAM: 9865Z67LR4
-      KEY: BF88MQ83MU
+      KEY: 678CKLCH45
       ISS: 94bf3068-1502-4c69-9e87-1f4216194f3e
       P8: ${{ secrets.ASC_KEY_P8 }}
     steps:

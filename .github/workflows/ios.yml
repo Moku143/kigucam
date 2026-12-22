@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: 'macos-26, or macos-15 when macos-26 has no machines free'
+        description: 'macos-26 · macos-15 · macos-15-intel (when one has no machines free, take another)'
         default: macos-26
 
 permissions:
