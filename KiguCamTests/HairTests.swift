@@ -79,7 +79,6 @@ final class HairTests: XCTestCase {
         for (x, y) in [(2, 2), (90, 60), (48, 62), (48, 115)] {
             XCTAssertEqual(patch.shift[y * width + x], .zero)
             XCTAssertEqual(patch.sharp[y * width + x], 255)
-            XCTAssertEqual(patch.tint[y * width + x], .zero)
         }
     }
 

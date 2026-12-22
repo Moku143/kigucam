@@ -130,8 +130,8 @@ if let picture = CIImage(data: long), let person = known["long"]?.first {
 // The head is painted out with real picture from elsewhere, moved there by a small Core Image kernel (Tools/remap).
 print("moving the picture:", Kigurumi.remap.map { $0.isMetal ? "the Metal kernel" : "the kernel in the old language (the Metal one did not load)" } ?? "no kernel")
 if Kigurumi.remap == nil { complain("hair: no kernel to move the picture with, so what is painted over a head will be blurred") }
-// Does it move it the right way, and is what gets added for brightness added? On a picture made for it: four
-// quarters, red and green above blue and white, under 32 x 32 cells of 8 points.
+// Does it move it the right way? On a picture made for it: four quarters,
+// red and green above blue and white, under 32 x 32 cells of 8 points.
 do {
     let side = 256.0, fit = CGAffineTransform(scaleX: 8, y: 8), whole = CGRect(x: 0, y: 0, width: side, height: side)
     func quarter(_ x: Double, _ y: Double, _ colour: CIColor) -> CIImage { CIImage(color: colour).cropped(to: CGRect(x: x, y: y, width: side / 2, height: side / 2)) }
@@ -153,11 +153,7 @@ do {
     // and from 16 cells further down: the lower half shows on top as well
     let down = Kigurumi.copied(quarters, from: [SIMD2<Float>](repeating: SIMD2(0, 16), count: 32 * 32), 32, fit, scale: 0.125)
     if !near(seen(down), [blue, white, blue, white]) { complain("moving the picture: from below gives \(seen(down))") }
-    // Levelling: 0.1 of full light added to red and taken from blue. Grey of 128 is 0.214 of full light; 0.314 is 152 and 0.114 is 95.
-    let grey = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: whole)
-    let level = seen(Kigurumi.levelled(grey, by: [SIMD3<Float>](repeating: SIMD3(0.1, 0, -0.1), count: 32 * 32), 32, fit))
-    if !near(level, [[Int]](repeating: [152, 128, 95], count: 4)) { complain("levelling: grey with red added and blue taken comes out as \(level)") }
-    print("moving and levelling on the picture for testing: from the right \(seen(across).first ?? []), from below \(seen(down).first ?? []), levelled \(level.first ?? [])")
+    print("moving the picture, on the picture for testing: from the right \(seen(across).first ?? []), from below \(seen(down).first ?? [])")
 }
 /// How much each cell differs from the next one to the right and below, on average over the cells asked for.
 func detail(_ rgba: [UInt8], side: Int, where isIn: (Int, Int) -> Bool) -> Double {

@@ -13,9 +13,6 @@ struct HairPatch: Equatable {
     /// such a place (255) or not (0).
     let shift: [SIMD2<Float>]
     let sharp: [UInt8]
-    /// What to add to the copied picture so that it is as bright as its new surroundings: a wall is rarely lit evenly,
-    /// and a piece of it from elsewhere would stand out as a patch. Red, green and blue, in linear light (1 = white).
-    let tint: [SIMD3<Float>]
     /// Where the biggest of the heads is: the point between its eyes, in cells. In video the patch is a few frames
     /// old when it is used, and is moved along by as much as this point has moved since.
     let anchor: SIMD2<Float>
@@ -189,7 +186,6 @@ struct HairPatch: Equatable {
             return q < 0 ? .zero : SIMD2(Float(q % width - i % width), Float(q / width - i / width))
         }
         sharp = (0..<count).map { hole[$0] && from[$0] < 0 ? 0 : 255 }       // what is not in the hole is its own place
-        tint = Self.levelled(paint, from, width, height, reach: max(2, Int((0.3 * largest).rounded())))
     }
 
     /// How far a colour is from a set of colours, counted in how widely the set itself is spread (0 = its middle).
@@ -291,9 +287,9 @@ struct HairPatch: Equatable {
         let reach = 3                                                     // a cell is judged by the 7 x 7 cells round it
         // What a place costs besides how badly it fits, counted like the fit: in squared steps of colour (of 255).
         let (tollAcross, tollDown): (Float, Float) = (40, 160)            // being one face away: sideways or above, and below (the shoulders)
-        let apart: Float = 60                                             // every neighbour whose place is not next to it
+        let apart: Float = 100                                            // every neighbour whose place is not next to it
         let missing: Float = 100                                          // having nothing round it to go by
-        let (tight, thick, plain): (Float, Float, Float) = (2000, 0.5, 60)  // lying nearer the hole than half a face, where there is pattern
+        let (tight, thick, plain): (Float, Float, Float) = (2000, 0.25, 60) // lying nearer the hole than a quarter of a face, where there is pattern
         let loyal: Float = 300                                            // (off) for the place it had the last time, in video
         let slow: Int32 = 3
         let climbs = 2                                                    // looks round the best place for a better one
@@ -464,61 +460,6 @@ struct HairPatch: Equatable {
         }
         guard fromWidth == width, fromHeight == height else { return [Int32](repeating: -1, count: width * height) }
         return from
-    }
-
-    /// For every copied cell, how much brighter the soft guess is there than what was copied, on average over the piece
-    /// round it (pieces are cells side by side that come from places side by side), up to `reach` cells away. Added to
-    /// the copy, each piece keeps its own pattern and takes the brightness of where it now lies.
-    private static func levelled(_ paint: [UInt8], _ from: [Int32], _ width: Int, _ height: Int, reach: Int) -> [SIMD3<Float>] {
-        let count = width * height
-        let linear = (0..<256).map { v -> Float in
-            let c = Float(v) / 255
-            return c <= 0.04045 ? c / 12.92 : powf((c + 0.055) / 1.055, 2.4)
-        }
-        func light(_ i: Int) -> SIMD3<Float> { SIMD3(linear[Int(paint[i * 4])], linear[Int(paint[i * 4 + 1])], linear[Int(paint[i * 4 + 2])]) }
-        let moved = (0..<count).map { from[$0] >= 0 ? from[$0] - Int32($0) : Int32.min }
-        var now = (0..<count).map { moved[$0] == .min ? SIMD3<Float>(repeating: 0) : light($0) - light(Int(from[$0])) }
-        for (lines, along, step, other) in [(height, width, 1, width), (width, height, width, 1)] {
-            var next = now
-            var sums = [SIMD3<Float>](repeating: .zero, count: along + 1)
-            for line in 0..<lines {
-                var a = 0
-                while a < along {
-                    let first = line * other + a * step
-                    guard moved[first] != .min else { a += 1; continue }
-                    var b = a + 1                                                // this piece is a..<b on this line
-                    while b < along, moved[line * other + b * step] == moved[first] { b += 1 }
-                    for k in a..<b { sums[k + 1] = sums[k] + now[line * other + k * step] }
-                    for k in a..<b {
-                        let (low, high) = (max(a, k - reach), min(b, k + reach + 1))
-                        next[line * other + k * step] = (sums[high] - sums[low]) / Float(high - low)
-                    }
-                    a = b
-                }
-            }
-            now = next
-        }
-        // Only what is plain is levelled, and only a little: a wall. On a pattern the soft guess is no guide, there
-        // the piece is right as it is or not at all.
-        for i in 0..<count where moved[i] != .min {
-            let q = Int(from[i]), (x, y) = (q % width, q / width)
-            var (mean, square, n) = (SIMD3<Float>(repeating: 0), Float(0), Float(0))
-            for cy in max(0, y - 2)...min(height - 1, y + 2) {
-                for cx in max(0, x - 2)...min(width - 1, x + 2) {
-                    let j = (cy * width + cx) * 4, v = SIMD3(Float(paint[j]), Float(paint[j + 1]), Float(paint[j + 2]))
-                    mean += v
-                    square += (v * v).sum()
-                    n += 1
-                }
-            }
-            let rough = max(0, square / n - (mean * mean).sum() / (n * n)) / 3
-            now[i] = simd_clamp_(now[i] * max(0, 1 - rough / 150), 0.1)
-        }
-        return now
-    }
-
-    private static func simd_clamp_(_ v: SIMD3<Float>, _ most: Float) -> SIMD3<Float> {
-        v.clamped(lowerBound: SIMD3(repeating: -most), upperBound: SIMD3(repeating: most))
     }
 
     /// Soft edges: every cell becomes the average of the cells up to `reach` away, sideways and then up and down, twice.
