@@ -302,7 +302,8 @@ struct HairPatch: Equatable {
         // Video: while most of the hole can keep the places it had, nothing is laid out anew. The cells keep them,
         // and the few that cannot (the head has moved over them) join their neighbours. Laid out anew every time,
         // the filling would be a different one every time, and flicker.
-        let kept = before.map { before in (0..<width * height).filter { hole[$0] && before[$0] >= 0 && !hole[Int(before[$0])] }.count } ?? 0
+        var kept = 0
+        if let before { kept = (0..<width * height).filter { hole[$0] && before[$0] >= 0 && !hole[Int(before[$0])] }.count }
         let isSettled = kept * 10 >= hole.filter { $0 }.count * 7
         while !isSettled, let last = levels.last, min(last.width, last.height) >= 48, levels.count < 5 { levels.append(last.halved) }
 
