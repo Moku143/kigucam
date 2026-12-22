@@ -90,7 +90,7 @@ final class HairTests: XCTestCase {
         XCTAssertEqual(before.cover[40 * width + 4], 255)
         let (rgba, chance, isHair) = scene(shirt: blue)
         var patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face], before: before))
-        XCTAssertEqual(patch.cover[40 * width + 4], 159)                                 // where its hair was: still covered, fading
+        XCTAssertEqual(patch.cover[40 * width + 4], 223)                                 // where its hair was: still covered, fading
         XCTAssertEqual(isHair.indices.filter { isHair[$0] && patch.cover[$0] < 255 }.count, 0, "hair left uncovered")
         for _ in 0..<8 { patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face], before: patch)) }
         XCTAssertEqual(patch.cover[40 * width + 4], 0)                                   // and gone a few frames later

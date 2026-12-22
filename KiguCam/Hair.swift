@@ -100,10 +100,10 @@ struct HairPatch: Equatable {
         let soft = Self.blurred(solid.map { $0 ? Float(1) : 0 }, width, height, reach: max(1, Int((0.025 * largest).rounded())))
         var cover = soft.map { UInt8(max(0, min(255, $0 * 255 + 0.5))) }
         // Video: the model draws the edge of the hair a little differently in every frame. What was covered a moment
-        // ago stays covered for a few frames more, fading: too much cover only blurs some background, too little flickers.
+        // ago stays covered for a few frames more: too much cover only mirrors some more background, too little flickers.
         let before = before.flatMap { $0.width == width && $0.height == height ? $0 : nil }
         if let before {
-            for i in 0..<count where before.cover[i] > 12 { cover[i] = max(cover[i], UInt8(Int(before.cover[i]) * 5 / 8)) }
+            for i in 0..<count where before.cover[i] >= 147 { cover[i] = max(cover[i], UInt8(Int(before.cover[i]) * 7 / 8)) }
         }
         // what may be copied: everything not painted over, skin only as a last resort
         let weight: [Float] = (0..<count).map { cover[$0] > 0 ? 0 : isSkin[$0] ? 0.04 : 1 }
