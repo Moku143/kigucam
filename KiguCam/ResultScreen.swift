@@ -28,6 +28,11 @@ struct ResultScreen: View {
                 .font(.subheadline.weight(.heavy)).underline()
                 .frame(minHeight: 44)
                 .disabled(made == nil)
+            // For testing: how the place of the hair gets filled on this phone. Remove with "인식 보기".
+            if showsFaces {
+                Text("지운 자리 메우기: " + (Kigurumi.remap.map { $0.isMetal ? "선명 (Metal)" : "선명 (예전 방식)" } ?? "흐림 (가져오기 실패)"))
+                    .font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+            }
             if let message {
                 Text(message).font(.callout.weight(.semibold)).multilineTextAlignment(.center)
             }

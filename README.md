@@ -43,7 +43,7 @@ python3 build.py 새탈이름
 ## App Store에 내기 전에
 
 - 임시 탈을 진짜 탈로 바꾸기
-- 인식 점 표시 빼기 (`FaceMarks.swift`와 `ResultScreen`의 "인식 보기" 버튼)
+- 인식 점 표시 빼기 (`FaceMarks.swift`와 `ResultScreen`의 "인식 보기" 버튼, 그 아래 "지운 자리 메우기" 글자)
 - "탈 크기" 막대와 장면 시간 숫자 빼기 (`CameraScreen`의 `sizeSlider`, `Camera.frameTime`), 정한 크기는 `Mask.usualSize`에 적기
 - 머리카락 표시 빼기 (`Kigurumi.hairMarked`, `ResultScreen`의 `marked`)
 - `docs/privacy.html`을 인터넷에 올리고 그 주소를 App Store Connect의 개인정보 처리방침 칸에 넣기
