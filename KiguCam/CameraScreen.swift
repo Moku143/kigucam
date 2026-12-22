@@ -1,9 +1,9 @@
-import AVFoundation
 import SwiftUI
 
 struct CameraScreen: View {
     let camera: Camera
     @Binding var mask: Mask
+    @Binding var size: Double
     let onPhoto: (Data) -> Void
 
     @State private var showsInfo = false
@@ -21,6 +21,7 @@ struct CameraScreen: View {
             }
             viewfinder
                 .aspectRatio(3 / 4, contentMode: .fit)
+                .overlay(alignment: .bottom) { if camera.state == .running { sizeSlider } }
                 .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             MaskPicker(mask: $mask)
@@ -29,6 +30,8 @@ struct CameraScreen: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
         .task { await camera.start() }
+        .onChange(of: mask.id, initial: true) { camera.wear(mask, size: size) }
+        .onChange(of: size) { camera.wear(mask, size: size) }
         .onDisappear { camera.stop() }
         .sheet(isPresented: $showsInfo) { InfoScreen() }
     }
@@ -38,7 +41,7 @@ struct CameraScreen: View {
         case .starting:
             Color.black
         case .running:
-            Viewfinder(session: camera.session)
+            Viewfinder(picture: camera.picture).accessibilityLabel("탈을 쓴 카메라 화면")
         case .denied:
             Notice(text: "카메라를 허용해야 사진을 찍을 수 있어요.") {
                 Link("설정에서 허용하기", destination: URL(string: UIApplication.openSettingsURLString)!)
@@ -46,6 +49,18 @@ struct CameraScreen: View {
         case .unavailable:
             Notice(text: "이 기기에서는 카메라를 쓸 수 없어요.") { EmptyView() }
         }
+    }
+
+    /// For finding the right size on a real phone while the masks are being designed. Remove before the store release.
+    private var sizeSlider: some View {
+        HStack(spacing: 10) {
+            Text(verbatim: "탈 크기 \(Int((size * 100).rounded()))%").font(.footnote.weight(.heavy)).monospacedDigit()
+            Slider(value: $size, in: 0.6...1.1, step: 0.05).accessibilityLabel("탈 크기")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 4)
+        .background(.white.opacity(0.7), in: Capsule())
+        .padding(10)
     }
 
     private var shutter: some View {
@@ -99,19 +114,21 @@ private struct Notice<Action: View>: View {
 }
 
 private struct Viewfinder: UIViewRepresentable {
-    let session: AVCaptureSession
+    let picture: CALayer
 
-    final class Preview: UIView {
-        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+    final class Screen: UIView {
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            layer.sublayers?.forEach { $0.frame = bounds }
+        }
     }
 
-    func makeUIView(context: Context) -> Preview {
-        let view = Preview()
-        let layer = view.layer as! AVCaptureVideoPreviewLayer
-        layer.session = session
-        layer.videoGravity = .resizeAspectFill
+    func makeUIView(context: Context) -> Screen {
+        let view = Screen()
+        view.backgroundColor = .black
+        view.layer.addSublayer(picture)
         return view
     }
 
-    func updateUIView(_ view: Preview, context: Context) {}
+    func updateUIView(_ view: Screen, context: Context) {}
 }

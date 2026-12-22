@@ -65,6 +65,34 @@ final class MaskFitTests: XCTestCase {
         XCTAssertLessThan(worst, 20)
     }
 
+    /// A smaller size takes off the width and half as much off the height, and the chin stays where it is.
+    func testASmallerMaskStaysOnTheChin() throws {
+        let f = face(yaw: 18, pitch: 0, roll: 20, scale: 70)
+        for mirrored in [false, true] {
+            let full = try XCTUnwrap(mask.place(on: f, mirrored: mirrored))
+            let small = try XCTUnwrap(mask.place(on: f, mirrored: mirrored, size: 0.6))
+            XCTAssertEqual(small.view, full.view)
+            let p = mask.views[full.view].points.map { CGPoint(x: $0[0], y: $0[1]) }
+            func between(_ a: CGPoint, _ b: CGPoint) -> Double { hypot(a.x - b.x, a.y - b.y) }
+            XCTAssertEqual(between(small.apply(p[4]), full.apply(p[4])), 0, accuracy: 1e-6)
+            XCTAssertEqual(between(small.apply(p[0]), small.apply(p[1])), 0.6 * between(full.apply(p[0]), full.apply(p[1])), accuracy: 1e-6)
+            let above = CGPoint(x: p[4].x, y: p[4].y - 500)                    // straight up from the chin in the picture
+            XCTAssertEqual(between(small.apply(above), small.apply(p[4])), 0.8 * between(full.apply(above), full.apply(p[4])), accuracy: 1e-6)
+            XCTAssertEqual(small.scale, 0.6 * full.scale, accuracy: 1e-9)
+        }
+    }
+
+    /// In video the angle that is on stays on near the border between two angles, and gives way once the head has clearly turned.
+    func testVideoKeepsTheAngleUntilTheHeadHasClearlyTurned() throws {
+        func view(yaw: Double, keeping: Int?) throws -> Double {
+            mask.views[try XCTUnwrap(mask.place(on: face(yaw: yaw, pitch: 0, roll: 0, scale: 80), mirrored: false, keeping: keeping)).view].yaw
+        }
+        let was18 = try XCTUnwrap(mask.views.firstIndex { $0.yaw == 18 && $0.pitch == 0 })
+        XCTAssertEqual(try view(yaw: 25, keeping: nil), 30)
+        XCTAssertEqual(try view(yaw: 25, keeping: was18), 18)
+        XCTAssertEqual(try view(yaw: 29, keeping: was18), 30)
+    }
+
     func testCoreImageMoveIsTheSameMove() throws {
         let p = try XCTUnwrap(mask.place(on: face(yaw: -20, pitch: 8, roll: 12, scale: 70), mirrored: true))
         let m = p.yUp(pictureHeight: 1400, photoHeight: 4032)

@@ -8,24 +8,26 @@ final class ScreenTests: XCTestCase {
         add(kept)
     }
 
-    func testPhotoTurnsIntoAMaskAndBack() throws {
+    /// The simulator has no camera: the app gets one picture as the photo taken, and the same one as the video.
+    func testPhotoWearsEveryMaskAndTheViewfinderDoesToo() throws {
         let app = XCUIApplication()
-        app.launchEnvironment["TEST_PHOTO"] = try XCTUnwrap(Bundle(for: Self.self).path(forResource: "woman", ofType: "jpg"))
+        let picture = try XCTUnwrap(Bundle(for: Self.self).path(forResource: "woman", ofType: "jpg"))
+        app.launchEnvironment = ["TEST_PHOTO": picture, "TEST_FRAME": picture]
         app.launch()
-        let wear = app.buttons["탈 보기"]
-        XCTAssertTrue(wear.waitForExistence(timeout: 30))
-        XCTAssertTrue(wear.wait(for: \.isEnabled, toEqual: true, timeout: 60))
-        shot("screen-recognition")
-        wear.tap()
         for name in ["보리", "설아", "유자", "노을"] {
-            app.buttons["\(name) 탈"].tap()
-            XCTAssertTrue(app.descendants(matching: .any)["\(name) 탈을 쓴 사진"].waitForExistence(timeout: 30))
+            if name != "보리" { app.buttons["\(name) 탈"].tap() }
+            XCTAssertTrue(app.descendants(matching: .any)["\(name) 탈을 쓴 사진"].waitForExistence(timeout: 90))
             shot("screen-result-\(name)")
         }
+        app.buttons["인식 보기"].tap()
+        XCTAssertTrue(app.buttons["탈 보기"].waitForExistence(timeout: 5))
+        shot("screen-recognition")
         app.buttons["다시 찍기"].tap()
-        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch      // camera permission
-        if alert.waitForExistence(timeout: 10) { alert.buttons.element(boundBy: 1).tap() }
         XCTAssertTrue(app.buttons["사진 찍기"].waitForExistence(timeout: 10))
+        sleep(12)                                                              // the video is drawn off the main thread, slowly in a simulator
         shot("screen-camera")
+        app.sliders["탈 크기"].adjust(toNormalizedSliderPosition: 0)
+        sleep(20)
+        shot("screen-camera-small")
     }
 }

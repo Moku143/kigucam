@@ -4,6 +4,7 @@ import SwiftUI
 struct ResultScreen: View {
     let photo: Data
     @Binding var mask: Mask
+    let size: Double
     let retake: () -> Void
 
     private struct Made { let name: String, data: Data, picture: UIImage }
@@ -15,7 +16,7 @@ struct ResultScreen: View {
     @State private var made: Made?
     @State private var isWorking = true
     @State private var isSaved = false
-    @State private var showsFaces = true          // while recognition is being tested, the points come first
+    @State private var showsFaces = false
     @State private var message: String?
 
     var body: some View {
@@ -77,10 +78,10 @@ struct ResultScreen: View {
         isWorking = true
         isSaved = false
         message = nil
-        let (photo, mask, ready) = (photo, mask, kigurumi)
+        let (photo, mask, size, ready) = (photo, mask, size, kigurumi)
         let work = await Task.detached(priority: .userInitiated) { () -> (Kigurumi, Made?)? in
             guard let kigurumi = try? ready ?? Kigurumi(photoData: photo) else { return nil }
-            guard !kigurumi.faces.isEmpty, let data = kigurumi.wearing(mask), let picture = UIImage(data: data) else { return (kigurumi, nil) }
+            guard !kigurumi.faces.isEmpty, let data = kigurumi.wearing(mask, size: size), let picture = UIImage(data: data) else { return (kigurumi, nil) }
             return (kigurumi, Made(name: mask.name, data: data, picture: picture.preparingForDisplay() ?? picture))
         }.value
         guard !Task.isCancelled else { return }
@@ -89,6 +90,7 @@ struct ResultScreen: View {
         isWorking = false
         if let made {
             try? made.data.write(to: Self.shared, options: .atomic)
+            if kigurumi?.isTurnedAway == true { message = "고개를 많이 돌린 얼굴에는 탈을 씌우지 않아요. 조금만 앞을 봐 주세요." }
         } else {
             message = kigurumi?.faces.isEmpty == true ? "얼굴을 찾지 못했어요. 얼굴이 다 보이게 다시 찍어 주세요." : "탈을 씌우지 못했어요. 다시 찍어 주세요."
         }

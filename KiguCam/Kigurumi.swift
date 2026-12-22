@@ -1,51 +1,73 @@
 import CoreImage
+import CoreVideo
 import ImageIO
 import Vision
 
 /// A photo with its faces found, ready to wear any mask. Everything runs on the device.
 struct Kigurumi {
     let photo: CIImage
+    /// People further back come first.
     let faces: [(points: FacePoints, light: Light)]
 
-    private static let context = CIContext()
+    static let context = CIContext()
 
     init?(photoData: Data) throws {
         // turned upright here, so the note that says how to turn it must go, or it would be turned twice
         guard let photo = CIImage(data: photoData, options: [.applyOrientationProperty: true])?.settingProperties([:]) else { return nil }
         self.photo = photo
-        let small = Self.thumbnail(of: photo)
-        faces = try Self.findFaces(in: photo)
-            .sorted { $0.size < $1.size }                     // people further back first, so nearer masks cover them
-            .map { ($0, small.light(on: $0)) }
+        faces = try Self.faces(in: photo, VNImageRequestHandler(ciImage: photo, options: [:]), lightFrom: 512)
+            .sorted { $0.points.size < $1.points.size }
     }
 
-    func wearing(_ mask: Mask) -> Data? {
-        let worn = faces.reduce(photo) { picture, face in
-            guard let place = mask.place(on: face.points, mirrored: face.light.fromLeft),
-                  let head = CIImage(contentsOf: mask.url(of: mask.views[place.view])) else { return picture }
-            return Self.lit(head, by: face.light, scale: place.scale)
-                .transformed(by: Self.transform(place, head: head, photo: photo))
-                .composited(over: picture)
-        }.cropped(to: photo.extent).settingProperties([:])
+    /// True when there are faces, but every one is turned too far to wear a mask.
+    var isTurnedAway: Bool { !faces.isEmpty && !faces.contains { Wearer($0.points, $0.light).isWorn } }
+
+    func wearing(_ mask: Mask, size: Double = Mask.usualSize) -> Data? {
+        var wearers = faces.map { Wearer($0.points, $0.light) }
+        let worn = Self.dress(photo, &wearers, in: mask, size: size).settingProperties([:])
         return Self.context.jpegRepresentation(of: worn, colorSpace: photo.colorSpace ?? CGColorSpace(name: CGColorSpace.displayP3)!,
                                                options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.93])
     }
 
+    /// One video frame with the masks on. The follower knows the faces of the frames before, which keeps the masks steady.
+    static func live(_ frame: CVPixelBuffer, _ follower: inout Follower, in mask: Mask, size: Double) -> CIImage {
+        let picture = CIImage(cvPixelBuffer: frame)
+        follower.see((try? faces(in: picture, VNImageRequestHandler(cvPixelBuffer: frame, options: [:]), lightFrom: 256)) ?? [])
+        return dress(picture, &follower.wearers, in: mask, size: size)
+    }
+
+    /// Puts the mask on every wearer, people further back first, and notes on each which angle of the mask it got.
+    private static func dress(_ picture: CIImage, _ wearers: inout [Wearer], in mask: Mask, size: Double) -> CIImage {
+        var worn = picture
+        for i in wearers.indices where wearers[i].isWorn {
+            let wearer = wearers[i]
+            guard let place = mask.place(on: wearer.points, mirrored: wearer.mirrored, size: size, keeping: wearer.view),
+                  let head = mask.picture(place.view) else { continue }
+            wearers[i].view = place.view
+            worn = lit(head, by: wearer.light, scale: place.scale)
+                .transformed(by: transform(place, head: head, photo: picture))
+                .composited(over: worn)
+        }
+        return worn.cropped(to: picture.extent)
+    }
+
     // MARK: - Faces
 
-    private static func findFaces(in photo: CIImage) throws -> [FacePoints] {
-        let handler = VNImageRequestHandler(ciImage: photo, options: [:])
+    private static func faces(in picture: CIImage, _ handler: VNImageRequestHandler, lightFrom side: Double) throws -> [(points: FacePoints, light: Light)] {
         let rectangles = VNDetectFaceRectanglesRequest()
         useProcessorInSimulator(rectangles)
         try handler.perform([rectangles])
-        return try (rectangles.results ?? []).compactMap { box in
+        let found: [FacePoints] = try (rectangles.results ?? []).compactMap { box in
             let request = VNDetectFaceLandmarksRequest()
             request.inputFaceObservations = [box]
             useProcessorInSimulator(request)
             try handler.perform([request])
             guard let marks = request.results?.first?.landmarks else { return nil }
-            return FacePoints(marks, yaw: box.yaw, pitch: box.pitch, imageSize: photo.extent.size)
+            return FacePoints(marks, yaw: box.yaw, pitch: box.pitch, imageSize: picture.extent.size)
         }
+        guard !found.isEmpty else { return [] }
+        let small = thumbnail(of: picture, side: side)
+        return found.map { ($0, small.light(on: $0)) }
     }
 
     /// The simulator has no Neural Engine and Vision fails there without this. It still puts the points in the wrong
@@ -97,8 +119,8 @@ struct Kigurumi {
         }
     }
 
-    private static func thumbnail(of photo: CIImage) -> Thumbnail {
-        let scale = 512 / max(photo.extent.width, photo.extent.height)
+    private static func thumbnail(of photo: CIImage, side: Double) -> Thumbnail {
+        let scale = side / max(photo.extent.width, photo.extent.height)
         let small = photo.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let area = CGRect(x: 0, y: 0, width: max(1, Int(small.extent.width)), height: max(1, Int(small.extent.height)))
         let (width, height) = (Int(area.width), Int(area.height))
@@ -145,4 +167,22 @@ extension Mask {
 
     func url(of view: View) -> URL { url(view.file) }
     func url(_ file: String) -> URL { Self.folder.appendingPathComponent(id).appendingPathComponent(file) }
+
+    /// Video asks for the same few angles again and again, so they are kept decoded (about 6 MB each).
+    private static let pictures: NSCache<NSURL, CIImage> = {
+        let kept = NSCache<NSURL, CIImage>()
+        kept.totalCostLimit = 96 << 20
+        return kept
+    }()
+
+    /// One angle of the mask.
+    func picture(_ view: Int) -> CIImage? {
+        let url = url(of: views[view])
+        if let kept = Self.pictures.object(forKey: url as NSURL) { return kept }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { return nil }
+        let picture = CIImage(cgImage: image)
+        Self.pictures.setObject(picture, forKey: url as NSURL, cost: image.bytesPerRow * image.height)
+        return picture
+    }
 }

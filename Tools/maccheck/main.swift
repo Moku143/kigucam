@@ -1,7 +1,9 @@
 // Runs the app's own face code on a Mac, where Vision works as on an iPhone, and compares its five points
 // with where they really are on the test photos (KiguCamTests/Photos/points.json, from another engine).
-//   swiftc -O -swift-version 5 -o maccheck Tools/maccheck/main.swift KiguCam/{Kigurumi,Mask,MaskFit,Light}.swift && ./maccheck out
+// Then it plays each photo as video, through the code the viewfinder uses.
+//   swiftc -O -swift-version 5 -o maccheck Tools/maccheck/main.swift KiguCam/{Kigurumi,Mask,MaskFit,Light,Follow}.swift && ./maccheck out
 import CoreImage
+import CoreVideo
 import Foundation
 import ImageIO
 
@@ -42,5 +44,31 @@ for (name, people) in known.sorted(by: { $0.key < $1.key }) {
             try worn.write(to: out.appendingPathComponent("mac-\(photo)-\(mask.id).jpg"))
         }
     }
+
+    // Video: ten frames 1080 wide, the picture drifting 4 pixels to the right in each.
+    guard let picture = CIImage(data: upright) else { fatalError(name) }
+    let fit = 1080 / picture.extent.width
+    var follower = Follower(), last = picture, spent = 0.0
+    for step in 0..<10 {
+        var made: CVPixelBuffer?
+        guard CVPixelBufferCreate(nil, 1080, Int(picture.extent.height * fit), kCVPixelFormatType_32BGRA,
+                                  [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary, &made) == kCVReturnSuccess, let frame = made else { fatalError("no frame") }
+        Kigurumi.context.render(picture.transformed(by: CGAffineTransform(scaleX: fit, y: fit).concatenating(CGAffineTransform(translationX: CGFloat(4 * step), y: 0))), to: frame)
+        let start = Date()
+        last = Kigurumi.live(frame, &follower, in: Mask.all[0], size: Mask.usualSize)
+        _ = Kigurumi.context.createCGImage(last, from: last.extent)
+        if step > 0 { spent += Date().timeIntervalSince(start) }
+    }
+    if follower.wearers.count != people.count { complain("\(name) as video: \(follower.wearers.count) faces, expected \(people.count)") }
+    for person in people {
+        let there = person.map { CGPoint(x: $0[0] * fit + 36, y: $0[1] * fit) }
+        func off(_ wearer: Wearer) -> Double { zip(wearer.points.all, there).map { hypot($0.x - $1.x, $0.y - $1.y) / wearer.points.size }.max()! }
+        guard let wearer = follower.wearers.min(by: { off($0) < off($1) }) else { continue }
+        print("\(name) as video: furthest point \(Int((off(wearer) * 100).rounded()))%, angle \(wearer.view.map { Mask.all[0].views[$0].file } ?? "none"), \(wearer.isWorn ? "worn" : "not worn"), \(Int(spent / 9 * 1000)) ms a frame on this Mac")
+        if off(wearer) > 0.15 || !wearer.isWorn || wearer.view == nil { complain("\(name) as video: the mask is not on the face") }
+    }
+    try Kigurumi.context.jpegRepresentation(of: last, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)?.write(to: out.appendingPathComponent("mac-live-\(name).jpg"))
 }
+// the smallest size the slider offers, to look at
+try Kigurumi(photoData: Data(contentsOf: photos.appendingPathComponent("woman.jpg")))?.wearing(Mask.all[0], size: 0.6)?.write(to: out.appendingPathComponent("mac-woman-bori-size60.jpg"))
 exit(wrong == 0 ? 0 : 1)

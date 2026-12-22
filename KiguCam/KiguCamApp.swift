@@ -11,6 +11,7 @@ struct KiguCamApp: App {
 struct RootView: View {
     @State private var camera = Camera()
     @State private var mask = Mask.all[0]
+    @State private var size = Mask.usualSize
     @State private var photo = Self.testPhoto
 
     var body: some View {
@@ -18,9 +19,9 @@ struct RootView: View {
             mask.background.ignoresSafeArea()
                 .animation(.easeInOut(duration: 0.3), value: mask.id)
             if let photo {
-                ResultScreen(photo: photo, mask: $mask) { self.photo = nil }
+                ResultScreen(photo: photo, mask: $mask, size: size) { self.photo = nil }
             } else {
-                CameraScreen(camera: camera, mask: $mask) { photo = $0 }
+                CameraScreen(camera: camera, mask: $mask, size: $size) { photo = $0 }
             }
         }
         .foregroundStyle(Color.ink)

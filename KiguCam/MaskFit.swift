@@ -27,12 +27,25 @@ struct Placement: Equatable {
     func yUp(pictureHeight h: Double, photoHeight: Double) -> [Double] {
         [a, -b, -c, d, c * h + tx, photoHeight - d * h - ty]
     }
+
+    /// The picture made narrower and shorter before it is placed, with one of its points staying where it is.
+    func squeezed(width kx: Double, height ky: Double, around p: [Double]) -> Placement {
+        Placement(view: view, a: a * kx, b: b * kx, c: c * ky, d: d * ky,
+                  tx: tx + a * p[0] * (1 - kx) + c * p[1] * (1 - ky), ty: ty + b * p[0] * (1 - kx) + d * p[1] * (1 - ky))
+    }
 }
 
 extension Mask {
+    /// The heads are drawn far wider than a person's (about 27 cm across), but only just tall enough to hide one.
+    /// So a smaller size (1 = as drawn) takes off the width, and only half as much off the height.
+    static let usualSize = 0.8
+    /// A head turned further than this to either side, in degrees, wears no mask.
+    static let widestYaw = 45.0
+
     /// Tries every angle, moves and scales each one onto the face, and keeps the one that lines up best.
     /// The pictures are lit from the right, so for light from the left they are used mirrored.
-    func place(on face: FacePoints, mirrored: Bool) -> Placement? {
+    /// Video passes the angle it had on (`keeping`), which then stays until the head has clearly turned.
+    func place(on face: FacePoints, mirrored: Bool, size: Double = 1, keeping kept: Int? = nil) -> Placement? {
         let weight = [1.0, 1.0, 1.0, 0.8, 0.9]
         let q = face.all
         var best: (cost: Double, place: Placement)?
@@ -58,14 +71,16 @@ extension Mask {
 
             func off(_ angle: Double, _ seen: Double?) -> Double { seen.map { pow((abs(angle) - abs($0)) / 9, 2) } ?? 0 }
             let cost = miss / 0.0009 + off(view.yaw, face.yaw) + off(view.pitch, face.pitch)
-                + pow(view.yaw / 90, 2) + pow(view.pitch / 45, 2)
+                + pow(view.yaw / 90, 2) + pow(view.pitch / 45, 2) - (i == kept ? 0.7 : 0)
             if cost < best?.cost ?? .infinity {
                 let (tx, ty) = (qx - a * px + b * py, qy - b * px - a * py)
                 best = (cost, mirrored ? Placement(view: i, a: -a, b: -b, c: -b, d: a, tx: a * w + tx, ty: b * w + ty)
                                        : Placement(view: i, a: a, b: b, c: -b, d: a, tx: tx, ty: ty))
             }
         }
-        return best?.place
+        guard let place = best?.place else { return nil }
+        // a smaller mask stays on the chin, so the wearer's own chin never shows below it
+        return place.squeezed(width: size, height: (1 + size) / 2, around: views[place.view].points[4])
     }
 }
 
