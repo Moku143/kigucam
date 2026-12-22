@@ -1,0 +1,44 @@
+import UIKit
+import XCTest
+@testable import KiguCam
+
+/// The people in Photos are computer-made (MakeHuman, CC0): nobody real is in them.
+final class KigurumiTests: XCTestCase {
+    private func photo(_ name: String) throws -> Data {
+        try Data(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "jpg")))
+    }
+
+    func testEveryMaskIsComplete() throws {
+        XCTAssertEqual(Mask.all.map(\.id), ["bori", "seola", "yuja", "noeul"])
+        for mask in Mask.all {
+            XCTAssertNotNil(mask.thumbnail, mask.id)
+            XCTAssertEqual(mask.views.count, 55, mask.id)
+            for view in mask.views {
+                let picture = try XCTUnwrap(CIImage(contentsOf: mask.url(of: view)), view.file)
+                XCTAssertEqual([picture.extent.width, picture.extent.height], view.size.map { CGFloat($0) }, view.file)
+            }
+        }
+    }
+
+    func testMasksGoOnEveryFace() throws {
+        for (name, people) in [("woman", 1), ("man", 1), ("pair", 2)] {
+            let kigurumi = try XCTUnwrap(Kigurumi(photoData: photo(name)))
+            XCTAssertEqual(kigurumi.faces.count, people, name)
+            for mask in Mask.all {
+                let worn = try XCTUnwrap(kigurumi.wearing(mask).flatMap(UIImage.init(data:)), name)
+                XCTAssertEqual(worn.size.width * worn.scale, kigurumi.photo.extent.width)
+                let kept = XCTAttachment(image: worn)
+                kept.name = "\(name)-\(mask.id)"
+                kept.lifetime = .keepAlways
+                add(kept)
+            }
+        }
+    }
+
+    func testAPhotoWithoutAFaceStaysAsItIs() throws {
+        let blank = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 400)).jpegData(withCompressionQuality: 0.9) {
+            UIColor.systemTeal.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 300, height: 400))
+        }
+        XCTAssertEqual(try XCTUnwrap(Kigurumi(photoData: blank)).faces.count, 0)
+    }
+}

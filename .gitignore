@@ -1,0 +1,7 @@
+*.xcodeproj
+KiguCam/Info.plist
+DerivedData/
+*.xcresult
+.DS_Store
+__pycache__/
+Tools/maskmaker/librender.so

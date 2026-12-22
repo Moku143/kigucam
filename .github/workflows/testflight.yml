@@ -1,0 +1,68 @@
+name: TestFlight
+
+# Manual: Actions → TestFlight → Run workflow. No Mac and no certificates needed: Apple signs in the cloud with the API key.
+# Before the first run:
+#   1. register the bundle id (project.yml › PRODUCT_BUNDLE_IDENTIFIER) and create the app in App Store Connect
+#   2. add three repository secrets (Settings → Secrets and variables → Actions):
+#      ASC_KEY_ID   ASC_ISSUER_ID   ASC_KEY_P8 (the whole .p8 file)
+#      The key needs the Admin role: Apple's cloud signing refuses less. APPLE_TEAM_ID is optional.
+on:
+  workflow_dispatch:
+
+jobs:
+  upload:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      TEAM: ${{ secrets.APPLE_TEAM_ID || '9865Z67LR4' }}
+      KEY: ${{ secrets.ASC_KEY_ID }}
+      ISS: ${{ secrets.ASC_ISSUER_ID }}
+      P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check secrets
+        run: |
+          for v in KEY ISS P8; do [ -n "${!v}" ] || { echo "::error::Missing secret for $v (see the top of testflight.yml)"; exit 1; }; done
+          case "$P8" in *"BEGIN PRIVATE KEY"*) ;; *) echo "::error::ASC_KEY_P8 must be the contents of the .p8 file"; exit 1;; esac
+      - name: Newest Xcode (26 or later)
+        run: |
+          latest=$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | grep -viE 'beta|rc|candidate' | sort -V | tail -1)
+          [ -n "$latest" ] || { echo "::error::No Xcode 26 or later on this runner"; exit 1; }
+          sudo xcode-select -s "$latest" && xcodebuild -version
+      - name: Project
+        run: |
+          brew install xcodegen
+          sed -i '' "s/DEVELOPMENT_TEAM: \"\"/DEVELOPMENT_TEAM: \"$TEAM\"/" project.yml
+          xcodegen generate
+          mkdir -p ~/.appstoreconnect build && printf '%s\n' "$P8" > ~/.appstoreconnect/AuthKey.p8
+          sed "s/TEAM_ID/$TEAM/" Config/ExportOptions.plist > build/ExportOptions.plist
+      - name: Archive (unsigned; the export signs it)
+        run: |
+          set +e
+          xcodebuild archive -project KiguCam.xcodeproj -scheme KiguCam -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/KiguCam.xcarchive \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tee archive.log | tail -30; st=${PIPESTATUS[0]}
+          grep -E "error:" archive.log | sort -u | head -12 | while read -r l; do echo "::error::${l:0:300}"; done
+          exit $st
+      - name: Upload to TestFlight
+        run: |
+          set +e
+          xcodebuild -exportArchive -archivePath build/KiguCam.xcarchive -exportOptionsPlist build/ExportOptions.plist \
+            -exportPath build/export -allowProvisioningUpdates -authenticationKeyPath ~/.appstoreconnect/AuthKey.p8 \
+            -authenticationKeyID "$KEY" -authenticationKeyIssuerID "$ISS" > export.log 2>&1; st=$?
+          tail -30 export.log
+          grep -E "error:|No profiles|not registered|requires a" export.log | sort -u | head -12 | while read -r l; do echo "::error::${l:0:300}"; done
+          exit $st
+      - name: Remove the key
+        if: always()
+        run: rm -rf ~/.appstoreconnect
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: |
+            archive.log
+            export.log
+          if-no-files-found: ignore

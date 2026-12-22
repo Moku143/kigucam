@@ -1,0 +1,56 @@
+name: iOS build
+
+# Builds the app on a Mac, puts every mask on the test photos in the simulator, and keeps the pictures
+# and logs on the ci-output branch.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', '**/*.md', 'Tools/**', '.github/workflows/testflight.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Newest Xcode (26 or later)
+        run: |
+          latest=$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | grep -viE 'beta|rc|candidate' | sort -V | tail -1)
+          [ -n "$latest" ] || { echo "::error::No Xcode 26 or later on this runner"; exit 1; }
+          sudo xcode-select -s "$latest" && xcodebuild -version
+      - name: iPhone simulator
+        run: |
+          rt=$(xcrun simctl list runtimes | grep -E "^iOS" | tail -1 | grep -o "com.apple.CoreSimulator.SimRuntime[^ )]*")
+          echo "SIM=$(xcrun simctl create 'KiguCam iPhone' 'iPhone 16' "$rt")" >> "$GITHUB_ENV"
+      - run: brew install xcodegen && xcodegen generate
+      - name: Build and test
+        run: |
+          set +e
+          xcodebuild test -project KiguCam.xcodeproj -scheme KiguCam -destination "platform=iOS Simulator,id=$SIM" \
+            -resultBundlePath Test.xcresult CODE_SIGNING_ALLOWED=NO 2>&1 | tee test.log | grep -E "error:|Test Case|TEST |Executed"
+          grep -E "error:" test.log | sort -u | head -12 | while read -r l; do echo "::error::${l:0:300}"; done
+          grep -q "\*\* TEST SUCCEEDED \*\*" test.log
+      - name: Pictures and logs to the ci-output branch
+        if: always()
+        run: |
+          mkdir -p out raw
+          xcrun xcresulttool export attachments --path Test.xcresult --output-path raw 2>/dev/null || true
+          python3 - <<'PY'
+          import json, os, shutil
+          try: tests = json.load(open('raw/manifest.json'))
+          except Exception: tests = []
+          for t in tests:
+              for a in t.get('attachments', []):
+                  src, name = os.path.join('raw', a['exportedFileName']), a.get('suggestedHumanReadableName', '').split('_0_')[0]
+                  ext = os.path.splitext(src)[1].lower()
+                  if name and ext in ('.png', '.jpg', '.jpeg'): shutil.copy(src, os.path.join('out', name + ext))
+          PY
+          cp test.log out/ 2>/dev/null || true
+          echo "run=${{ github.run_id }} sha=${{ github.sha }} $(date -u)" > out/RUN.txt
+          cd out && git init -q && git checkout -q -b ci-output && git add -A
+          git -c user.name=ci -c user.email=ci@kigucam commit -q -m "ci output ${{ github.run_id }}"
+          git push -qf https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }} ci-output
