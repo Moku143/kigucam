@@ -59,7 +59,7 @@ struct Kigurumi {
         let found = small.flatMap { small in
             hairless(picture, small, follower.wearers, before: follower.hair) { watch.chance(of: picture, width: small.width, height: small.height) }
         }
-        follower.hair = found?.cover ?? []
+        follower.hair = found?.patch
         return dress(found?.bare ?? picture, &follower.wearers, in: mask, size: size)
     }
 
@@ -80,27 +80,60 @@ struct Kigurumi {
 
     // MARK: - Hair
 
-    /// Paints out the own hair of everyone who wears a mask, with what is next to it.
-    private static func hairless(_ picture: CIImage, _ small: Thumbnail, _ wearers: [Wearer], before: [UInt8] = [], model: () -> [UInt8]?) -> (bare: CIImage, hair: CIImage, cover: [UInt8])? {
+    /// Paints out the own hair of everyone who wears a mask: with the real picture beside the hair, moved into its
+    /// place, and where there is none to take, with a soft guess.
+    private static func hairless(_ picture: CIImage, _ small: Thumbnail, _ wearers: [Wearer], before: HairPatch? = nil, model: () -> [UInt8]?) -> (bare: CIImage, hair: CIImage, patch: HairPatch)? {
         let heads = wearers.filter(\.isWorn).map { small.cells($0.points) }
         guard !heads.isEmpty, let chance = model(),
-              let patch = HairPatch(rgba: small.rgba, chance: chance, width: small.width, height: small.height, faces: heads, before: before) else { return nil }
-        func image(_ bytes: [UInt8], _ each: Int, _ space: CGColorSpace, _ alpha: CGImageAlphaInfo) -> CGImage? {
-            CGDataProvider(data: Data(bytes) as CFData).flatMap {
-                CGImage(width: patch.width, height: patch.height, bitsPerComponent: 8, bitsPerPixel: 8 * each, bytesPerRow: patch.width * each, space: space,
-                        bitmapInfo: CGBitmapInfo(rawValue: alpha.rawValue), provider: $0, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
-            }
-        }
-        guard let paint = image(patch.paint, 4, CGColorSpace(name: CGColorSpace.sRGB)!, .noneSkipLast),
-              let cover = image(patch.cover, 1, CGColorSpaceCreateDeviceGray(), .none) else { return nil }
+              let patch = HairPatch(rgba: small.rgba, chance: chance, width: small.width, height: small.height, faces: heads, before: before),
+              let paint = image(patch.paint, patch.width, 4, CGColorSpace(name: CGColorSpace.sRGB)!, CGImageAlphaInfo.noneSkipLast.rawValue),
+              let cover = image(patch.cover, patch.width, 1, CGColorSpaceCreateDeviceGray(), CGImageAlphaInfo.none.rawValue) else { return nil }
         let e = picture.extent
         let fit = CGAffineTransform(scaleX: 1 / small.scale, y: 1 / small.scale).concatenating(CGAffineTransform(translationX: e.minX, y: e.minY))
-        // the cover holds amounts, not colours, so it must not be colour-converted
-        let hair = CIImage(cgImage: cover, options: [.colorSpace: NSNull()]).clampedToExtent().transformed(by: fit).cropped(to: e)
-        let bare = CIImage(cgImage: paint).clampedToExtent().transformed(by: fit)
-            .applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: picture, kCIInputMaskImageKey: hair])
-        return (bare.cropped(to: e), hair, patch.cover)
+        // these hold amounts, not colours, so they must not be colour-converted
+        func amounts(_ image: CGImage) -> CIImage { CIImage(cgImage: image, options: [.colorSpace: NSNull()]).clampedToExtent().transformed(by: fit) }
+        let hair = amounts(cover).cropped(to: e)
+        var fill = CIImage(cgImage: paint).clampedToExtent().transformed(by: fit)
+        let reach = 2 * e.width                                               // no cell takes its picture from further away than the picture is wide
+        if let pull, let sharp = image(patch.sharp, patch.width, 1, CGColorSpaceCreateDeviceGray(), CGImageAlphaInfo.none.rawValue),
+           let moves = moves(patch.shift.map { CGFloat($0) / small.scale * pull / reach }, patch.width) {
+            let moved = picture.clampedToExtent().applyingFilter("CIDisplacementDistortion", parameters: ["inputDisplacementImage": amounts(moves), kCIInputScaleKey: reach])
+            fill = moved.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: fill, kCIInputMaskImageKey: amounts(sharp)])
+        }
+        let bare = fill.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: picture, kCIInputMaskImageKey: hair])
+        return (bare.cropped(to: e), hair, patch)
     }
+
+    private static func image<T>(_ cells: [T], _ width: Int, _ each: Int, _ space: CGColorSpace, _ info: UInt32) -> CGImage? {
+        let size = MemoryLayout<T>.size
+        return CGDataProvider(data: cells.withUnsafeBufferPointer { Data(buffer: $0) } as CFData).flatMap {
+            CGImage(width: width, height: cells.count / each / width, bitsPerComponent: 8 * size, bitsPerPixel: 8 * size * each, bytesPerRow: width * size * each, space: space,
+                    bitmapInfo: CGBitmapInfo(rawValue: info), provider: $0, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        }
+    }
+
+    /// A picture for Core Image's displacement filter: for every cell, how far to the side its picture comes from,
+    /// as a part of the filter's scale (between -0.5 and 0.5). Red says sideways, green up and down (never here).
+    private static func moves(_ parts: [CGFloat], _ width: Int) -> CGImage? {
+        var cells = [UInt16](repeating: 32768, count: parts.count * 4)
+        for (i, part) in parts.enumerated() { cells[i * 4] = UInt16(max(0, min(65535, 32768 + part * 65535))) }
+        return image(cells, width, 4, CGColorSpace(name: CGColorSpace.sRGB)!, CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue)
+    }
+
+    /// Core Image's displacement filter takes each point of a picture from somewhere else, as a second picture says.
+    /// Apple does not write down which way a value points, so it is measured once, on a ramp that gets brighter to
+    /// the right: 1 when a value above the middle takes the picture from the right, -1 from the left, and nil when
+    /// the filter does something else altogether. Then hair is painted with the soft guess only.
+    static let pull: CGFloat? = {
+        guard let ramp = image((0..<4 * 64).map { UInt8($0 % 64 * 4) }, 64, 1, CGColorSpaceCreateDeviceGray(), CGImageAlphaInfo.none.rawValue),
+              let four = moves([CGFloat](repeating: 4.0 / 64, count: 4 * 64), 64) else { return nil }
+        func amounts(_ image: CGImage) -> CIImage { CIImage(cgImage: image, options: [.colorSpace: NSNull()]).clampedToExtent() }
+        let moved = amounts(ramp).applyingFilter("CIDisplacementDistortion", parameters: ["inputDisplacementImage": amounts(four), kCIInputScaleKey: 64])
+        var seen = [UInt8](repeating: 0, count: 4)
+        context.render(moved, toBitmap: &seen, rowBytes: 4, bounds: CGRect(x: 32, y: 1, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
+        let from = Double(seen[0]) / 4 - 32                                   // the ramp says where this point was taken from
+        return abs(abs(from) - 4) < 1 ? (from > 0 ? 1 : -1) : nil
+    }()
 
     // MARK: - Faces
 

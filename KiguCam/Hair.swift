@@ -6,16 +6,21 @@ struct HairPatch: Equatable {
     let width: Int, height: Int
     /// How much of each cell is painted over, 0...255: all of it on the hair, fading out around it.
     let cover: [UInt8]
-    /// What is painted there, 4 bytes a cell like the photo: what lies next to the hair, carried inwards.
+    /// What is painted there. First choice: what lies beside the hair, mirrored into its place. Real background and
+    /// clothes keep their sharpness and grain, which no guess has. For every cell, how many cells to the side its picture
+    /// comes from (negative: from the left), and how far that can be trusted, 0...255.
+    let shift: [Float]
+    let sharp: [UInt8]
+    /// Where that cannot be trusted, a soft guess, 4 bytes a cell like the photo: the colours around, carried inwards.
     let paint: [UInt8]
 
     /// - rgba: the small copy of the photo, sRGB, 4 bytes a cell
     /// - chance: how sure the hair model is of each cell, 0...255
     /// - faces: the faces that will wear a mask, in cells of the copy
-    /// - before: in video, the cover of the frame before
+    /// - before: in video, the patch of the frame before
     ///
     /// Nil when there is no hair to hide.
-    init?(rgba: [UInt8], chance: [UInt8], width: Int, height: Int, faces: [FacePoints], before: [UInt8] = []) {
+    init?(rgba: [UInt8], chance: [UInt8], width: Int, height: Int, faces: [FacePoints], before: HairPatch? = nil) {
         let count = width * height
         guard count > 0, rgba.count == count * 4, chance.count == count else { return nil }
 
@@ -80,8 +85,14 @@ struct HairPatch: Equatable {
             largest = max(largest, s)
 
             // Skin is the last thing to paint hair with: the face itself, and what has its colour around it.
+            // The face and the neck are the last things to paint hair with. By where they are, not by their colour:
+            // a wall or a jumper can have the colour of skin.
+            let neck = (Double(face.chin.x) + cx) / 2
             for y in ys {
-                for i in y * width + x0..<y * width + x1 where isInFace(i) || skinGap(colour(i)) < 2.5 { isSkin[i] = true }
+                for i in y * width + x0..<y * width + x1 {
+                    let (dx, dy) = ((Double(i % width) - neck) / (0.65 * s), Double(y) - Double(face.chin.y))
+                    if isInFace(i) || (abs(dx) < 1 && dy > -0.5 * s && dy < 0.9 * s) { isSkin[i] = true }
+                }
             }
         }
         guard largest > 0 else { return nil }
@@ -90,13 +101,27 @@ struct HairPatch: Equatable {
         var cover = soft.map { UInt8(max(0, min(255, $0 * 255 + 0.5))) }
         // Video: the model draws the edge of the hair a little differently in every frame. What was covered a moment
         // ago stays covered for a few frames more, fading: too much cover only blurs some background, too little flickers.
-        if before.count == count {
-            for i in 0..<count where before[i] > 12 { cover[i] = max(cover[i], UInt8(Int(before[i]) * 5 / 8)) }
+        let before = before.flatMap { $0.width == width && $0.height == height ? $0 : nil }
+        if let before {
+            for i in 0..<count where before.cover[i] > 12 { cover[i] = max(cover[i], UInt8(Int(before.cover[i]) * 5 / 8)) }
+        }
+        // what may be copied: everything not painted over, skin only as a last resort
+        let weight: [Float] = (0..<count).map { cover[$0] > 0 ? 0 : isSkin[$0] ? 0.04 : 1 }
+        // The gap to fill ends halfway down the fading edge of the cover: beyond that the picture is itself again.
+        let gap = cover.map { $0 >= 128 }
+        var (shift, trust) = Self.mirrored(gap, good: (0..<count).map { !gap[$0] && !isSkin[$0] }, width, height, reach: max(2, Int((0.08 * largest).rounded())))
+        if let before {
+            // the edge of the cover trembles a little from frame to frame, and the mirrored picture would tremble twice as much
+            for i in 0..<count where trust[i] > 0 && before.sharp[i] > 0 && cover[i] > 0 && before.cover[i] > 0 && abs(shift[i] - before.shift[i]) <= 6 {
+                shift[i] = (shift[i] + before.shift[i]) / 2
+            }
         }
         self.width = width
         self.height = height
         self.cover = cover
-        paint = Self.filled(rgba, width, height, weight: (0..<count).map { cover[$0] > 0 ? 0 : isSkin[$0] ? 0.04 : 1 })
+        self.shift = shift
+        sharp = trust.map { UInt8(max(0, min(255, $0 * 255 + 0.5))) }
+        paint = Self.filled(rgba, width, height, weight: weight)
     }
 
     /// How far a colour is from a set of colours, counted in how widely the set itself is spread (0 = its middle).
@@ -150,6 +175,107 @@ struct HairPatch: Equatable {
             step += 1
         }
         return all
+    }
+
+    /// For every cell of the gap, where beside it (in the same row) its picture can be copied from, mirrored at the
+    /// edge of the gap, and how far that can be trusted (0...1). The other cells stay as they are: no shift, full trust.
+    /// Only `good` cells are copied: real picture, and not the face or the neck.
+    ///
+    /// Beside, never above or below: below hair are shoulders, and a mirrored shoulder is worse than any guess.
+    private static func mirrored(_ gap: [Bool], good: [Bool], _ width: Int, _ height: Int, reach: Int) -> (shift: [Float], trust: [Float]) {
+        let count = width * height
+        // The edges of the gap a cell is in, and how many good cells lie beyond each.
+        var left = [Float](repeating: .infinity, count: count), right = [Float](repeating: -.infinity, count: count)
+        var roomLeft = [Float](repeating: 0, count: count), roomRight = roomLeft
+        for row in stride(from: 0, to: count, by: width) {
+            var a = 0
+            while a < width {
+                guard gap[row + a] else { a += 1; continue }
+                var b = a                                                   // this stretch of the gap is a..<b
+                while b < width, gap[row + b] { b += 1 }
+                var (l, r) = (0, 0)
+                while a - 1 - l >= 0, good[row + a - 1 - l] { l += 1 }
+                while b + r < width, good[row + b + r] { r += 1 }
+                for i in a..<b {
+                    if l >= 2 { (left[row + i], roomLeft[row + i]) = (Float(a), Float(l)) }
+                    if r >= 2 { (right[row + i], roomRight[row + i]) = (Float(b - 1), Float(r)) }
+                }
+                a = b
+            }
+        }
+        // Mirrored row by row at its own edge, a slanting or ragged edge would tear the picture into stripes. So every
+        // cell takes the outermost edge of the rows around it, and that is smoothed: the mirror becomes one even line.
+        func even(_ edge: [Float], none: Float, outermost: (Float, Float) -> Float) -> [Float] {
+            var wide = edge
+            for i in 0..<count where edge[i].isFinite {
+                var (best, up, down) = (edge[i], i - width, i + width)
+                for _ in 0..<reach {
+                    if up >= 0, edge[up].isFinite { best = outermost(best, edge[up]) }
+                    if down < count, edge[down].isFinite { best = outermost(best, edge[down]) }
+                    up -= width
+                    down += width
+                }
+                wide[i] = best
+            }
+            var smooth = wide
+            for by in [width, 1] {                                           // up and down, then along the row
+                let from = smooth
+                for i in 0..<count where from[i].isFinite {
+                    var (sum, n) = (from[i], Float(1))
+                    for side in stride(from: -by, through: by, by: 2 * by) {
+                        var j = i + side
+                        for _ in 0..<reach {
+                            guard j >= 0, j < count, from[j].isFinite, by == width || j / width == i / width else { break }
+                            sum += from[j]
+                            n += 1
+                            j += side
+                        }
+                    }
+                    smooth[i] = sum / n
+                }
+            }
+            // a side that only one row can copy from would show as a stripe
+            for i in 0..<count where edge[i].isFinite {
+                let (up, down) = (i - width, i + width)
+                if (up >= 0 && gap[up] && !edge[up].isFinite) || (down < count && gap[down] && !edge[down].isFinite) { smooth[i] = none }
+            }
+            return smooth
+        }
+        let (lineLeft, lineRight) = (even(left, none: .infinity, outermost: min), even(right, none: -.infinity, outermost: max))
+
+        var shift = [Float](repeating: 0, count: count)
+        var trust = gap.map { $0 ? Float(0) : 1 }
+        for i in 0..<count where gap[i] {
+            let x = Float(i % width), row = i - i % width
+            // How far to the side the picture for this cell lies: as far beyond the line as the cell is inside it,
+            // and there and back again when the gap is wider than what lies beside it. And how good that is: a narrow
+            // strip copied back and forth looks striped.
+            func from(_ line: Float, _ edge: Float, _ room: Float, _ side: Float) -> (move: Float, trust: Float)? {
+                let free = room - abs(edge - line) - 1                      // good cells beyond the line, less the first
+                guard line.isFinite, free >= 3 else { return nil }
+                let depth = abs(x - line)
+                var back = depth.truncatingRemainder(dividingBy: 2 * free)
+                if back > free { back = 2 * free - back }
+                let move = side * (depth + 1 + back), low = Int((x + move).rounded(.down)), high = Int((x + move).rounded(.up))
+                // which side is not decided by what happens to lie there: one odd cell would draw a line down the picture
+                let isThere = low >= 0 && high < width && good[row + low] && good[row + high]
+                return (move, isThere ? min(1, free / 6) * max(0, min(1, 1.5 - 0.5 * depth / free)) : 0)
+            }
+            let l = from(lineLeft[i], left[i], roomLeft[i], -1), r = from(lineRight[i], right[i], roomRight[i], 1)
+            var best = l ?? r
+            if let l, let r {
+                best = abs(l.move) <= abs(r.move) ? l : r                    // the nearer side
+                // where a gap is filled from both sides, the two meet in a seam: no trust there
+                let apart: Float = abs(abs(l.move) - abs(r.move))
+                best?.trust *= min(1, apart / 8)
+            }
+            guard let best else { continue }
+            shift[i] = best.move
+            trust[i] = best.trust
+        }
+        // and trust ends gently, not at a line (the doubt is what gets spread, so that the picture's own edge is no doubt)
+        let doubt = blurred(trust.map { 1 - $0 }, width, height, reach: 2)
+        return (shift, trust.indices.map { min(trust[$0], 1 - doubt[$0]) })
     }
 
     /// Soft edges: every cell becomes the average of the cells up to `reach` away, sideways and then up and down, twice.

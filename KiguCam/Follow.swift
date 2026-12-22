@@ -46,8 +46,8 @@ struct Wearer: Equatable {
 struct Follower {
     /// People further back come first, so nearer masks cover them.
     var wearers: [Wearer] = []
-    /// Where the wearers' own hair was painted out in the last frame (`HairPatch.cover`).
-    var hair: [UInt8] = []
+    /// How the wearers' own hair was painted out in the last frame.
+    var hair: HairPatch?
 
     /// Takes the faces found in a new frame.
     mutating func see(_ faces: [(points: FacePoints, light: Light)]) {

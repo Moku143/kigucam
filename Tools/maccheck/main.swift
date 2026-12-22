@@ -101,6 +101,22 @@ if let chance = HairModel.chance(of: CIImage(data: long)!, width: 128, height: 1
 } else {
     complain("hair: the model did not run")
 }
+// The hair is painted out with the real picture beside it, moved sideways by a Core Image filter whose direction is
+// measured, not documented: here is what was measured on this Mac.
+print("moving the picture sideways:", Kigurumi.pull.map { "a value above the middle takes it from the \($0 > 0 ? "right" : "left")" } ?? "the filter does not do what is needed")
+if Kigurumi.pull == nil { complain("hair: Core Image's displacement filter cannot be used, so what is painted over hair will be blurred") }
+/// How much each cell differs from the next one to the right and below, on average over the cells asked for.
+func detail(_ rgba: [UInt8], side: Int, where isIn: (Int, Int) -> Bool) -> Double {
+    func light(_ x: Int, _ y: Int) -> Int { (0..<3).reduce(0) { $0 + Int(rgba[(y * side + x) * 4 + $1]) } }
+    var (sum, cells) = (0, 0)
+    for y in 0..<side - 1 {
+        for x in 0..<side - 1 where isIn(x, y) {
+            sum += abs(light(x + 1, y) - light(x, y)) + abs(light(x, y + 1) - light(x, y))
+            cells += 1
+        }
+    }
+    return Double(sum) / Double(max(cells, 1))
+}
 for name in ["long", "long-turned"] {
     guard let kigurumi = try Kigurumi(photoData: Data(contentsOf: photos.appendingPathComponent("\(name).jpg"))) else { fatalError(name) }
     guard kigurumi.hair != nil else { complain("\(name): no hair found"); continue }
@@ -112,6 +128,12 @@ for name in ["long", "long-turned"] {
     let (before, after) = (dark(cells(kigurumi.photo)), dark(cells(kigurumi.bare)))
     print("\(name): dark cells where the hair is: \(before) before, \(after) after painting it out")
     if before < 500 || after * 20 > before { complain("\(name): the hair is still there") }
+    // and what is there instead must be as sharp as the background beside it (the top corners), not a blur
+    let fine = cells(kigurumi.bare, side: 256)
+    let there = detail(fine, side: 256) { x, y in y < 128 && said[y / 2 * 128 + x / 2] > 200 }
+    let beside = detail(fine, side: 256) { x, y in y < 42 && (x < 64 || x >= 192) }
+    print("\(name): detail where the hair was \(String(format: "%.1f", there)), in the background beside it \(String(format: "%.1f", beside))")
+    if there < 0.7 * beside || there > 2.5 * beside { complain("\(name): what is painted over the hair is blurred, or hair is left") }
 }
 // the smallest size the slider offers, to look at
 try Kigurumi(photoData: Data(contentsOf: photos.appendingPathComponent("woman.jpg")))?.wearing(Mask.all[0], size: 0.6)?.write(to: out.appendingPathComponent("mac-woman-bori-size60.jpg"))
