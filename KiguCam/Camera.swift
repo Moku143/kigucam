@@ -9,6 +9,8 @@ final class Camera: NSObject {
     enum State { case starting, running, denied, unavailable }
 
     private(set) var state = State.starting
+    /// How long one viewfinder frame takes on this phone, in thousandths of a second. For tuning; remove with the size slider.
+    private(set) var frameTime = 0
 
     /// The viewfinder. Every video frame is drawn here with its masks already on, so a mask can never be a step behind its face.
     @ObservationIgnored let picture: CALayer = {
@@ -26,6 +28,7 @@ final class Camera: NSObject {
     @ObservationIgnored private let queue = DispatchQueue(label: "camera")       // everything on the session happens here
     @ObservationIgnored private let video = DispatchQueue(label: "camera.video") // every video frame, and what the next two lines hold
     @ObservationIgnored private var follower = Follower()
+    @ObservationIgnored private var spent = (time: 0.0, frames: 0)
     @ObservationIgnored private var look = (mask: Mask.all[0], size: Mask.usualSize)
     @ObservationIgnored private var rotation: AVCaptureDevice.RotationCoordinator?
     @ObservationIgnored private var waiting: CheckedContinuation<Data?, Never>?
@@ -120,11 +123,18 @@ final class Camera: NSObject {
     /// Finds the faces in one video frame, puts the masks on, and shows it.
     private func see(_ frame: CVPixelBuffer) {
         autoreleasepool {                                                         // or the pictures of many frames pile up in memory
+            let start = DispatchTime.now().uptimeNanoseconds
             let worn = Kigurumi.live(frame, &follower, in: look.mask, size: look.size)
             let fit = min(1, 1080 / worn.extent.width)                            // the screen shows no more than this
             let area = CGRect(x: 0, y: 0, width: (worn.extent.width * fit).rounded(.down), height: (worn.extent.height * fit).rounded(.down))
             guard let shown = Kigurumi.context.createCGImage(worn.transformed(by: CGAffineTransform(scaleX: fit, y: fit)), from: area) else { return }
-            DispatchQueue.main.async { [picture] in picture.contents = shown }
+            spent.time += 0.1 * (Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6 - spent.time)
+            spent.frames += 1
+            let time = spent.frames % 15 == 0 ? Int(spent.time.rounded()) : nil    // said twice a second or so
+            DispatchQueue.main.async { [self] in
+                picture.contents = shown
+                if let time { frameTime = time }
+            }
         }
     }
 

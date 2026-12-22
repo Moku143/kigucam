@@ -83,7 +83,7 @@ struct HairPatch: Equatable {
         guard largest > 0 else { return nil }
 
         let soft = Self.blurred(solid.map { $0 ? Float(1) : 0 }, width, height, reach: max(1, Int((0.025 * largest).rounded())))
-        let cover = soft.map { UInt8(max(0, min(255, ($0 * 255).rounded()))) }
+        let cover = soft.map { UInt8(max(0, min(255, $0 * 255 + 0.5))) }
         self.width = width
         self.height = height
         self.cover = cover
@@ -146,14 +146,20 @@ struct HairPatch: Equatable {
     /// Soft edges: every cell becomes the average of the cells up to `reach` away, sideways and then up and down, twice.
     private static func blurred(_ cells: [Float], _ width: Int, _ height: Int, reach: Int) -> [Float] {
         var (now, next) = (cells, cells)
+        let part = 1 / Float(2 * reach + 1)
         for _ in 0..<2 {
             for (count, step, lines, other) in [(width, 1, height, width), (height, width, width, 1)] {
-                for line in 0..<lines {
-                    var sum: Float = 0
-                    for k in -reach..<count + reach {
-                        if k + reach < count { sum += now[line * other + (k + reach) * step] }
-                        if k - reach - 1 >= 0 { sum -= now[line * other + (k - reach - 1) * step] }
-                        if k >= 0, k < count { next[line * other + k * step] = sum / Float(2 * reach + 1) }
+                now.withUnsafeBufferPointer { from in
+                    next.withUnsafeMutableBufferPointer { to in
+                        for line in 0..<lines {
+                            let start = line * other
+                            var sum: Float = 0
+                            for k in -reach..<count + reach {
+                                if k + reach < count { sum += from[start + (k + reach) * step] }
+                                if k - reach - 1 >= 0 { sum -= from[start + (k - reach - 1) * step] }
+                                if k >= 0, k < count { to[start + k * step] = sum * part }
+                            }
+                        }
                     }
                 }
                 swap(&now, &next)
@@ -171,21 +177,28 @@ struct HairPatch: Equatable {
         let wide = 3
         var first = Level(width: (width + wide - 1) / wide, height: height, cells: [])
         first.cells = [Float](repeating: 0, count: first.width * height * 4)
-        for y in 0..<height {
-            for x in 0..<width {
-                let (i, to) = (y * width + x, (y * first.width + x / wide) * 4)
-                for c in 0..<3 { first.cells[to + c] += Float(rgba[i * 4 + c]) * weight[i] / Float(wide) }
-                first.cells[to + 3] += weight[i] / Float(wide)
+        first.cells.withUnsafeMutableBufferPointer { cells in
+            for y in 0..<height {
+                for x in 0..<width {
+                    let i = y * width + x, to = (y * first.width + x / wide) * 4, w = weight[i] / Float(wide)
+                    guard w > 0 else { continue }
+                    for c in 0..<3 { cells[to + c] += Float(rgba[i * 4 + c]) * w }
+                    cells[to + 3] += w
+                }
             }
         }
         var levels = [first]
         while let last = levels.last, last.width > 1 || last.height > 1 {
             var half = Level(width: (last.width + 1) / 2, height: (last.height + 1) / 2, cells: [])
             half.cells = [Float](repeating: 0, count: half.width * half.height * 4)
-            for y in 0..<last.height {
-                for x in 0..<last.width {
-                    let (from, to) = ((y * last.width + x) * 4, ((y / 2) * half.width + x / 2) * 4)
-                    for c in 0..<4 { half.cells[to + c] += last.cells[from + c] / 4 }
+            last.cells.withUnsafeBufferPointer { from in
+                half.cells.withUnsafeMutableBufferPointer { to in
+                    for y in 0..<last.height {
+                        for x in 0..<last.width {
+                            let (i, o) = ((y * last.width + x) * 4, ((y / 2) * half.width + x / 2) * 4)
+                            for c in 0..<4 { to[o + c] += from[i + c] / 4 }
+                        }
+                    }
                 }
             }
             levels.append(half)
@@ -195,21 +208,25 @@ struct HairPatch: Equatable {
         var (belowWidth, belowHeight) = (1, 1)
         for level in levels.reversed() {
             var now = [Float](repeating: 0, count: level.width * level.height * 3)
-            for y in 0..<level.height {
-                let fy = max(0, Float(y) / 2 - 0.25), y0 = min(Int(fy), belowHeight - 1), y1 = min(y0 + 1, belowHeight - 1), ty = fy - Float(y0)
-                for x in 0..<level.width {
-                    let fx = max(0, Float(x) / 2 - 0.25), x0 = min(Int(fx), belowWidth - 1), x1 = min(x0 + 1, belowWidth - 1), tx = fx - Float(x0)
-                    let i = (y * level.width + x) * 4, w = level.cells[i + 3]
-                    // a little of the real thing nearby beats a guess from far away; the smallest picture has nothing further to ask
-                    let own = below.isEmpty ? 1 : min(1, w * 6)
-                    for c in 0..<3 {
-                        var far: Float = 0
-                        if !below.isEmpty {
-                            let top = below[(y0 * belowWidth + x0) * 3 + c] * (1 - tx) + below[(y0 * belowWidth + x1) * 3 + c] * tx
-                            let bottom = below[(y1 * belowWidth + x0) * 3 + c] * (1 - tx) + below[(y1 * belowWidth + x1) * 3 + c] * tx
-                            far = top * (1 - ty) + bottom * ty
+            let isSmallest = below.isEmpty                                // the smallest picture has nothing further to ask
+            if isSmallest { below = [0, 0, 0] }
+            level.cells.withUnsafeBufferPointer { cells in
+                below.withUnsafeBufferPointer { below in
+                    now.withUnsafeMutableBufferPointer { now in
+                        for y in 0..<level.height {
+                            let fy = max(0, Float(y) / 2 - 0.25), y0 = min(Int(fy), belowHeight - 1), y1 = min(y0 + 1, belowHeight - 1), ty = fy - Float(y0)
+                            for x in 0..<level.width {
+                                let fx = max(0, Float(x) / 2 - 0.25), x0 = min(Int(fx), belowWidth - 1), x1 = min(x0 + 1, belowWidth - 1), tx = fx - Float(x0)
+                                let i = (y * level.width + x) * 4, w = cells[i + 3]
+                                let own = isSmallest ? 1 : min(1, w * 6)         // a little of the real thing nearby beats a guess from far away
+                                for c in 0..<3 {
+                                    let top = below[(y0 * belowWidth + x0) * 3 + c] * (1 - tx) + below[(y0 * belowWidth + x1) * 3 + c] * tx
+                                    let bottom = below[(y1 * belowWidth + x0) * 3 + c] * (1 - tx) + below[(y1 * belowWidth + x1) * 3 + c] * tx
+                                    let far = top * (1 - ty) + bottom * ty
+                                    now[(y * level.width + x) * 3 + c] = w > 0 ? cells[i + c] / w * own + far * (1 - own) : far
+                                }
+                            }
                         }
-                        now[(y * level.width + x) * 3 + c] = w > 0 ? level.cells[i + c] / w * own + far * (1 - own) : far
                     }
                 }
             }
@@ -221,7 +238,7 @@ struct HairPatch: Equatable {
                 let fx = max(0, (Float(x) + 0.5) / Float(wide) - 0.5), x0 = min(Int(fx), belowWidth - 1), x1 = min(x0 + 1, belowWidth - 1), tx = fx - Float(x0)
                 for c in 0..<3 {
                     let v = below[(y * belowWidth + x0) * 3 + c] * (1 - tx) + below[(y * belowWidth + x1) * 3 + c] * tx
-                    paint[(y * width + x) * 4 + c] = UInt8(max(0, min(255, v.rounded())))
+                    paint[(y * width + x) * 4 + c] = UInt8(max(0, min(255, v + 0.5)))
                 }
             }
         }

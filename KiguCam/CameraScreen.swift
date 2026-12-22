@@ -51,10 +51,11 @@ struct CameraScreen: View {
         }
     }
 
-    /// For finding the right size on a real phone while the masks are being designed. Remove before the store release.
+    /// For finding the right size on a real phone while the masks are being designed, with the time one frame takes
+    /// on that phone. Remove before the store release.
     private var sizeSlider: some View {
         HStack(spacing: 10) {
-            Text(verbatim: "탈 크기 \(Int((size * 100).rounded()))%").font(.footnote.weight(.heavy)).monospacedDigit()
+            Text(verbatim: "탈 크기 \(Int((size * 100).rounded()))% · \(camera.frameTime)ms").font(.footnote.weight(.heavy)).monospacedDigit()
             Slider(value: $size, in: 0.6...1.1, step: 0.05).accessibilityLabel("탈 크기")
         }
         .padding(.horizontal, 14)
