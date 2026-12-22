@@ -1,0 +1,63 @@
+OS Version 15.8.3 (Build 24H241)
+inputs ["inputImage", "inputDisplacementImage", "inputScale"] ["inputDisplacementImage": {
+    CIAttributeClass = CIImage;
+    CIAttributeDescription = "An image whose grayscale values will be applied to the source image.";
+    CIAttributeDisplayName = "Displacement Image";
+    CIAttributeType = CIAttributeTypeImage;
+}, "inputImage": {
+    CIAttributeClass = CIImage;
+    CIAttributeDescription = "The image to use as an input for the effect.";
+    CIAttributeDisplayName = Image;
+    CIAttributeType = CIAttributeTypeImage;
+}, "inputScale": {
+    CIAttributeClass = NSNumber;
+    CIAttributeDefault = 50;
+    CIAttributeDescription = "The amount of texturing of the resulting image. The larger the value, the greater the texturing.";
+    CIAttributeDisplayName = Scale;
+    CIAttributeIdentity = 0;
+    CIAttributeMin = 0;
+    CIAttributeSliderMax = 200;
+    CIAttributeSliderMin = 0;
+    CIAttributeType = CIAttributeTypeDistance;
+}]
+ramp itself at (32, 32): [32.0, 31.0, 0.0, 255.0] at (10, 5): [10.0, 58.0, 0.0, 255.0]
+8 bit r191 g128 b128 scale 64.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit r191 g128 b128 scale 16.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit r128 g191 b128 scale 64.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit r128 g191 b128 scale 16.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit r128 g128 b191 scale 64.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit r128 g128 b191 scale 16.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit grey 191 scale 64.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit grey 191 scale 16.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit grey 128 scale 64.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit grey 128 scale 16.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit grey 64 scale 64.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit grey 64 scale 16.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit r64 g128 b128 scale 64.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit r64 g128 b128 scale 16.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit r255 g0 b0 scale 64.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit r255 g0 b0 scale 16.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit r0 g0 b0 scale 64.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit r0 g0 b0 scale 16.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit white scale 64.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit white scale 16.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit r191 g128 b128 alpha last scale 64.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+8 bit r191 g128 b128 alpha last scale 16.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+16 bit r36864 g32768 b32768 scale 64.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+16 bit r36864 g32768 b32768 scale 16.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+16 bit grey 36864 scale 64.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+16 bit grey 36864 scale 16.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+16 bit premultiplied last scale 64.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+16 bit premultiplied last scale 16.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+16 bit no byte order scale 64.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+16 bit no byte order scale 16.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+float r0.5625 g0.5 b0.5 scale 64.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+float r0.5625 g0.5 b0.5 scale 16.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+float r0.75 scale 64.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+float r0.75 scale 16.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+float r1.5 scale 64.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+float r1.5 scale 16.0 -> taken from x 32.0 y(data row) 31.0   moved by 0.0 0.0
+not clamped, r191: [32.0, 31.0, 0.0, 255.0]
+default scale, grey 191: [32.0, 31.0, 0.0, 255.0]
+old kernel language works: [48.0, 30.75, 0.0, 255.0]
+Metal kernel default.metallib works: [48.0, 30.75, 0.0, 255.0]
