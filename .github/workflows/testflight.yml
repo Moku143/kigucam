@@ -23,6 +23,9 @@ jobs:
       KEY: 678CKLCH45
       ISS: 94bf3068-1502-4c69-9e87-1f4216194f3e
       P8: ${{ secrets.ASC_KEY_P8 }}
+      # This repository is public, and so is what a run prints. The developer's name is part of the signing
+      # certificate's name, so Xcode may print it: it is taken out, and so are mail addresses. (sed -E "$HIDE")
+      HIDE: 's/(Apple|iPhone) (Distribution|Development|Developer): [^("]*/\1 \2: (name) /g; s/[^":=()]+ \((9865Z67LR4)\)/ (name) (\1)/g; s/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}/(mail)/g'
     steps:
       - uses: actions/checkout@v4
       - name: Check the key
@@ -46,8 +49,8 @@ jobs:
           xcodebuild archive -project KiguCam.xcodeproj -scheme KiguCam -configuration Release \
             -destination 'generic/platform=iOS' -archivePath build/KiguCam.xcarchive \
             CURRENT_PROJECT_VERSION=${{ github.run_number }} \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tee archive.log | tail -30; st=${PIPESTATUS[0]}
-          grep -E "error:" archive.log | sort -u | head -12 | while read -r l; do echo "::error::${l:0:300}"; done
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" 2>&1 | tee archive.log | tail -30 | sed -E "$HIDE"; st=${PIPESTATUS[0]}
+          grep -E "error:" archive.log | sort -u | head -12 | sed -E "$HIDE" | while read -r l; do echo "::error::${l:0:300}"; done
           exit $st
       - name: Upload to TestFlight
         run: |
@@ -55,19 +58,12 @@ jobs:
           xcodebuild -exportArchive -archivePath build/KiguCam.xcarchive -exportOptionsPlist build/ExportOptions.plist \
             -exportPath build/export -allowProvisioningUpdates -authenticationKeyPath ~/.appstoreconnect/AuthKey.p8 \
             -authenticationKeyID "$KEY" -authenticationKeyIssuerID "$ISS" > export.log 2>&1; st=$?
-          tail -30 export.log
-          grep -E "error:|No profiles|not registered|requires a" export.log | sort -u | head -12 | while read -r l; do echo "::error::${l:0:300}"; done
+          # (once the certificate has given the name away, it is taken out wherever else it stands as well)
+          name=$(grep -ohE '(Apple|iPhone) (Distribution|Development|Developer): [^("]+' export.log | head -1 | sed -E 's/^[^:]*: //; s/ +$//')
+          case "$name" in *[!A-Za-z\ .-]*|"") ;; *) HIDE="$HIDE; s/$name/(name)/g";; esac
+          tail -30 export.log | sed -E "$HIDE"
+          grep -E "error:|No profiles|not registered|requires a" export.log | sort -u | head -12 | sed -E "$HIDE" | while read -r l; do echo "::error::${l:0:300}"; done
           exit $st
       - name: Remove the key
         if: always()
         run: rm -rf ~/.appstoreconnect
-      - name: Keep the logs
-        if: always()
-        continue-on-error: true          # a full storage quota must not make a good upload look failed
-        uses: actions/upload-artifact@v4
-        with:
-          name: logs
-          path: |
-            archive.log
-            export.log
-          if-no-files-found: ignore
