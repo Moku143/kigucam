@@ -19,6 +19,9 @@ struct HairPatch: Equatable {
     /// Where the biggest of the heads is: the point between its eyes, in cells. In video the patch is a few frames
     /// old when it is used, and is moved along by as much as this point has moved since.
     let anchor: SIMD2<Float>
+    /// What the whole picture looked like when the places were last laid out anew: the mean colour of each of 4 x 4
+    /// parts of it. While that still holds in video, the places stay.
+    let scene: [UInt8]
     /// Where there is none, a soft guess, 4 bytes a cell like the photo: the colours around, carried inwards.
     let paint: [UInt8]
 
@@ -142,21 +145,33 @@ struct HairPatch: Equatable {
         var cover = soft.indices.map { isHair[$0] ? 255 : UInt8(max(0, min(255, soft[$0] * 255 + 0.5))) }
         // Video: the model draws the edge of the hair a little differently every time. What was covered the last time
         // stays covered once or twice more: too much cover only fills in some more background, too little flickers.
-        // "Where it was" moves with the head.
+        // "Where it was" moves with the head. The places the cells took do not: the wall behind stays where it is
+        // when a head moves in front of it, so what stands in for the wall stays as well.
         var stay: [Int32]?
         if let before, before.width == width, before.height == height {
             let moved = (anchor - before.anchor).rounded(.toNearestOrAwayFromZero), (dx, dy) = (Int(moved.x), Int(moved.y))
-            var places = [Int32](repeating: -1, count: count)
             for y in max(0, dy)..<min(height, height + dy) {
                 for x in max(0, dx)..<min(width, width + dx) {
                     let (i, was) = (y * width + x, (y - dy) * width + x - dx)
                     if before.cover[was] >= 147 { cover[i] = max(cover[i], UInt8(Int(before.cover[was]) * 5 / 8)) }
-                    guard before.sharp[was] > 0 else { continue }
-                    let (fx, fy) = (x + Int(before.shift[was].x), y + Int(before.shift[was].y))
-                    if fx >= 0, fx < width, fy >= 0, fy < height { places[i] = Int32(fy * width + fx) }
                 }
             }
-            stay = places
+            stay = (0..<count).map { i -> Int32 in
+                guard before.cover[i] >= 128, before.sharp[i] > 0 else { return -1 }
+                return Int32(i + Int(before.shift[i].y) * width + Int(before.shift[i].x))
+            }
+        }
+        // Another room, or the light switched on: then last time's places are no guide. (A shaking hand or a head
+        // that moves changes little about a sixteenth of the picture taken as a whole.)
+        var scene = [UInt8](repeating: 0, count: 48)
+        for part in 0..<16 {
+            let (xs, ys) = (part % 4 * width / 4..<(part % 4 + 1) * width / 4, part / 4 * height / 4..<(part / 4 + 1) * height / 4)
+            var sum = SIMD3<Int>(repeating: 0)
+            for y in ys { for x in xs { sum &+= SIMD3(Int(rgba[(y * width + x) * 4]), Int(rgba[(y * width + x) * 4 + 1]), Int(rgba[(y * width + x) * 4 + 2])) } }
+            for c in 0..<3 { scene[part * 3 + c] = UInt8(sum[c] / max(1, xs.count * ys.count)) }
+        }
+        if let before, stay != nil {
+            if zip(scene, before.scene).reduce(0, { $0 + abs(Int($1.0) - Int($1.1)) }) > 48 * 20 { stay = nil } else { scene = before.scene }
         }
         // The soft guess: everything not painted over carried inwards, skin only as a last resort.
         let weight: [Float] = (0..<count).map { cover[$0] >= 128 ? 0 : isSkin[$0] ? 0.04 : 1 }
@@ -171,6 +186,7 @@ struct HairPatch: Equatable {
         self.cover = cover
         self.paint = paint
         self.anchor = anchor
+        self.scene = scene
         shift = (0..<count).map { i in
             let q = Int(from[i])
             return q < 0 ? .zero : SIMD2(Float(q % width - i % width), Float(q / width - i / width))
@@ -283,10 +299,15 @@ struct HairPatch: Equatable {
         let apart: Float = 60                                             // every neighbour whose place is not next to it
         let missing: Float = 100                                          // having nothing round it to go by
         let (tight, thick, plain): (Float, Float, Float) = (2000, 0.5, 60)  // lying nearer the hole than half a face, where there is pattern
-        let loyal: Float = 40                                             // (off) for the place it had before
+        let loyal: Float = 300                                            // (off) for the place it had the last time, in video
         let slow: Int32 = 3
         var levels = [Level(width: width, height: height, colour: (0..<width * height * 3).map { Int32(picture[$0 / 3 * 4 + $0 % 3]) }, hole: hole, kind: kind)]
-        while let last = levels.last, min(last.width, last.height) >= 48, levels.count < 5 { levels.append(last.halved) }
+        // Video: while most of the hole can keep the places it had, nothing is laid out anew. The cells keep them,
+        // and the few that cannot (the head has moved over them) join their neighbours. Laid out anew every time,
+        // the filling would be a different one every time, and flicker.
+        let kept = before.map { before in (0..<width * height).filter { hole[$0] && before[$0] >= 0 && !hole[Int(before[$0])] }.count } ?? 0
+        let isSettled = kept * 10 >= hole.filter { $0 }.count * 7
+        while !isSettled, let last = levels.last, min(last.width, last.height) >= 48, levels.count < 5 { levels.append(last.halved) }
 
         var from: [Int32] = []                                            // the answer at the size before
         var (fromWidth, fromHeight) = (0, 0)
@@ -385,8 +406,18 @@ struct HairPatch: Equatable {
                             let near = Int(took[c + dy * w + dx])
                             if near >= 0 { take(near % w - dx, near / w - dy) }
                         }
-                        // video: the place it had the last time, which it keeps unless another is clearly better
-                        if depth == 0, let q = before?[c], q >= 0 { take(Int(q) % w, Int(q) / w, bonus: loyal) }
+                        // Video: the place it had the last time. While the hole as a whole keeps its places, a cell
+                        // keeps its own without asking: if one gave way to a better fit, its neighbours would no longer
+                        // fit it, and the whole piece would give way after it, time and again.
+                        if depth == 0, let q = before?[c], q >= 0 {
+                            if isSettled, !level.hole[Int(q)], level.kind[Int(q)] == own {
+                                took[c] = q
+                                isThere[c] = true
+                                for k in 0..<3 { colour[c * 3 + k] = real[Int(q) * 3 + k] }
+                                continue
+                            }
+                            take(Int(q) % w, Int(q) / w, bonus: loyal)
+                        }
                         // straight across from the nearest real picture on either side
                         for more in steps {
                             take(x - Int(toLeft[c]) - more, y)
@@ -394,7 +425,7 @@ struct HairPatch: Equatable {
                         }
                         if from.isEmpty {
                             // the smallest size: any place at all
-                            for q in 0..<count where !level.hole[q] { take(q % w, q / w) }
+                            if !isSettled { for q in 0..<count where !level.hole[q] { take(q % w, q / w) } }
                         } else {
                             // the place found at the size before, give or take a cell
                             let q = Int(from[min(y / 2, fromHeight - 1) * fromWidth + min(x / 2, fromWidth - 1)])

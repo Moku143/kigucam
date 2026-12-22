@@ -105,8 +105,12 @@ final class HairTests: XCTestCase {
         // nothing changes: the same places again
         let again = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face], before: first))
         XCTAssertEqual(again.cover, first.cover)
-        let kept = first.shift.indices.filter { first.cover[$0] == 255 && again.shift[$0] == first.shift[$0] }.count
-        XCTAssertGreaterThan(kept * 100, first.cover.filter { $0 == 255 }.count * 90)
+        XCTAssertEqual(again.shift, first.shift)
+        // the light goes out: the places are laid out anew, for the picture as it is now
+        let dark = rgba.map { $0 / 3 }
+        let relaid = try XCTUnwrap(HairPatch(rgba: dark, chance: chance, width: width, height: height, faces: [face], before: first))
+        XCTAssertEqual(again.scene, first.scene)
+        XCTAssertNotEqual(relaid.scene, first.scene)
 
         // the strands are gone the next time (the model lost them): they stay covered once or twice more, fading
         let cut = scene(shirt: blue, strands: false)
