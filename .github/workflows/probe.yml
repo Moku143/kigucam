@@ -1,0 +1,16 @@
+name: Probe
+
+# Temporary: runs Tools/probe on a Mac and prints what it finds.
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        default: macos-15-intel
+
+jobs:
+  probe:
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: swiftc -O -swift-version 5 -o probe Tools/probe/main.swift && ./probe
