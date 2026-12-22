@@ -115,10 +115,13 @@ struct HairPatch: Equatable {
             }
             // The head itself goes as well, or a mask smaller than the head would leave ears and a forehead showing
             // round it: the skull, and what has the colour of skin close round it (an ear, seen from the side).
+            // (A head that is turned has its middle behind the face: three times as far from between the eyes as
+            // the nose is from there, the other way. Or the ear at the back would be left over.)
+            let middle = cx - max(-0.45 * s, min(0.45 * s, 3 * (Double(face.nose.x) - cx)))
             var head: [Int] = []
             for y in ys {
                 for i in y * width + x0..<y * width + x1 where !isNeck(i) {
-                    let (dx, dy) = ((Double(i % width) - cx) / (0.85 * s), (Double(y) - cy - 0.05 * s) / (1.1 * s))
+                    let (dx, dy) = ((Double(i % width) - middle) / (0.85 * s), (Double(y) - cy - 0.05 * s) / (1.1 * s))
                     if dx * dx + dy * dy < 1 { head.append(i) }
                 }
             }
@@ -287,7 +290,7 @@ struct HairPatch: Equatable {
     private static func pieces(_ picture: [UInt8], _ width: Int, _ height: Int, hole: [Bool], skin: [Bool], unit: Float, before: [Int32]?) -> [Int32] {
         let reach = 3                                                     // a cell is judged by the 7 x 7 cells round it
         // What a place costs besides how badly it fits, counted like the fit: in squared steps of colour (of 255).
-        let (tollAcross, tollDown): (Float, Float) = (40, 160)            // being one face away, sideways or up and down
+        let (tollAcross, tollDown): (Float, Float) = (40, 160)            // being one face away: sideways or above, and below (the shoulders)
         let apart: Float = 60                                             // every neighbour whose place is not next to it
         let missing: Float = 100                                          // having nothing round it to go by
         let (tight, thick, plain): (Float, Float, Float) = (2000, 0.5, 60)  // lying nearer the hole than half a face, where there is pattern
@@ -335,9 +338,12 @@ struct HairPatch: Equatable {
                 if i < count - w { room[i] = min(room[i], room[i + w] + 1) }
             }
             let enough = max(2, thick * size)
-            // For every cell of the hole, how many cells it is to the first real one on either side in its row.
-            var (toLeft, toRight) = ([Int32](repeating: 0, count: count), [Int32](repeating: 0, count: count))
-            for i in 0..<count where level.hole[i] { toLeft[i] = i % w > 0 ? toLeft[i - 1] + 1 : Int32(w) }
+            // For every cell of the hole, how many cells it is to the first real one on either side in its row, and above it.
+            var (toLeft, toRight, toTop) = ([Int32](repeating: 0, count: count), [Int32](repeating: 0, count: count), [Int32](repeating: 0, count: count))
+            for i in 0..<count where level.hole[i] {
+                toLeft[i] = i % w > 0 ? toLeft[i - 1] + 1 : Int32(w)
+                toTop[i] = i >= w ? toTop[i - w] + 1 : Int32(h)
+            }
             for i in (0..<count).reversed() where level.hole[i] { toRight[i] = i % w < w - 1 ? toRight[i + 1] + 1 : Int32(w) }
             let steps = [0, Int(enough / 2), Int(enough), Int(2 * enough)]
 
@@ -371,7 +377,7 @@ struct HairPatch: Equatable {
                             guard qx >= 0, qx < w, qy >= 0, qy < h else { return }
                             let q = qy * w + qx
                             guard q != best, !level.hole[q], !level.skin[q] else { return }
-                            var cost = across * Float(abs(qx - x)) + down * Float(abs(qy - y)) + narrow * max(0, 1 - Float(room[q]) / enough) - bonus
+                            var cost = across * Float(abs(qx - x)) + (qy < y ? across : down) * Float(abs(qy - y)) + narrow * max(0, 1 - Float(room[q]) / enough) - bonus
                             guard cost < least else { return }
                             var (sum, n, lost) = (Int32(0), Int32(0), Int32(0))
                             for dy in -reach...reach where y + dy >= 0 && y + dy < h {
@@ -416,6 +422,9 @@ struct HairPatch: Equatable {
                             take(x - Int(toLeft[c]) - more, y)
                             take(x + Int(toRight[c]) + more, y)
                         }
+                        // and straight down from well above the hole: a curtain or a door frame goes on downwards
+                        // (never up from below, where the shoulders are)
+                        for more in steps.suffix(2) { take(x, y - Int(toTop[c]) - more) }
                         if from.isEmpty {
                             // the smallest size: any place at all
                             if !isSettled { for q in 0..<count where !level.hole[q] { take(q % w, q / w) } }
