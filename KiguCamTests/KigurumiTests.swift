@@ -35,6 +35,15 @@ final class KigurumiTests: XCTestCase {
         }
     }
 
+    /// The model in the app is a Core ML copy; Tools/hairmodel wrote down what the original says about this photo.
+    func testTheHairModelSaysWhatTheOriginalSays() throws {
+        let said = [UInt8](try Data(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "long-hair", withExtension: "bin"))))
+        let chance = try XCTUnwrap(HairModel.chance(of: XCTUnwrap(CIImage(data: photo("long"))), width: 128, height: 128))
+        let both = zip(chance, said).filter { $0 > 127 && $1 > 127 }.count, either = zip(chance, said).filter { $0 > 127 || $1 > 127 }.count
+        XCTAssertGreaterThan(both, 900)
+        XCTAssertGreaterThan(Double(both), 0.9 * Double(either))
+    }
+
     func testAPhotoWithoutAFaceStaysAsItIs() throws {
         let blank = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 400)).jpegData(withCompressionQuality: 0.9) {
             UIColor.systemTeal.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 300, height: 400))

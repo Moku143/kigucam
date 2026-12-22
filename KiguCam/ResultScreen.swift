@@ -12,6 +12,8 @@ struct ResultScreen: View {
     private static let shared = FileManager.default.temporaryDirectory.appendingPathComponent("KiguCam.jpg")
 
     @State private var original: UIImage?
+    /// For testing recognition: the photo with the hair that gets painted out in pink. Remove with "인식 보기".
+    @State private var marked: UIImage?
     @State private var kigurumi: Kigurumi?
     @State private var made: Made?
     @State private var isWorking = true
@@ -47,13 +49,17 @@ struct ResultScreen: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
         .task(id: mask.id) { await wear() }
+        .task(id: showsFaces) {
+            guard showsFaces, marked == nil, let kigurumi else { return }
+            marked = await Task.detached { kigurumi.hairMarked().flatMap { UIImage(data: $0) } }.value
+        }
         .onChange(of: mask.id) { showsFaces = false }
         .onDisappear { try? FileManager.default.removeItem(at: Self.shared) }
         .sensoryFeedback(.success, trigger: isSaved) { _, now in now }
     }
 
     private var picture: some View {
-        Image(uiImage: (showsFaces ? original : made?.picture ?? original) ?? UIImage())
+        Image(uiImage: (showsFaces ? marked ?? original : made?.picture ?? original) ?? UIImage())
             .resizable().scaledToFit()
             .blur(radius: isWorking && made == nil ? 14 : 0)
             .overlay {

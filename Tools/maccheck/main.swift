@@ -1,7 +1,7 @@
 // Runs the app's own face code on a Mac, where Vision works as on an iPhone, and compares its five points
 // with where they really are on the test photos (KiguCamTests/Photos/points.json, from another engine).
-// Then it plays each photo as video, through the code the viewfinder uses.
-//   swiftc -O -swift-version 5 -o maccheck Tools/maccheck/main.swift KiguCam/{Kigurumi,Mask,MaskFit,Light,Follow}.swift && ./maccheck out
+// Then it plays each photo as video, through the code the viewfinder uses, and checks that long hair gets painted out.
+//   swiftc -O -swift-version 5 -o maccheck Tools/maccheck/main.swift KiguCam/{Kigurumi,Mask,MaskFit,Light,Follow,Hair,HairModel}.swift && ./maccheck out
 import CoreImage
 import CoreVideo
 import Foundation
@@ -68,6 +68,49 @@ for (name, people) in known.sorted(by: { $0.key < $1.key }) {
         if off(wearer) > 0.15 || !wearer.isWorn || wearer.view == nil { complain("\(name) as video: the mask is not on the face") }
     }
     try Kigurumi.context.jpegRepresentation(of: last, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)?.write(to: out.appendingPathComponent("mac-live-\(name).jpg"))
+}
+// Hair. The Core ML copy of the hair model must say what the original says (Tools/hairmodel wrote that down for
+// long.jpg), and the long hair in the photo must be gone before the mask goes on.
+func cells(_ picture: CIImage, side: Int = 128) -> [UInt8] {
+    var rgba = [UInt8](repeating: 0, count: side * side * 4)
+    let area = CGRect(x: 0, y: 0, width: side, height: side)
+    let fit = CGAffineTransform(scaleX: CGFloat(side) / picture.extent.width, y: CGFloat(side) / picture.extent.height)
+    guard let image = Kigurumi.context.createCGImage(picture.transformed(by: fit), from: area) else { return rgba }
+    rgba.withUnsafeMutableBytes {
+        CGContext(data: $0.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?.draw(image, in: area)
+    }
+    return rgba
+}
+let long = try Data(contentsOf: photos.appendingPathComponent("long.jpg"))
+let said = [UInt8](try Data(contentsOf: photos.appendingPathComponent("long-hair.bin")))
+var clock = Date()
+if let chance = HairModel.chance(of: CIImage(data: long)!, width: 128, height: 128) {
+    let first = Int(Date().timeIntervalSince(clock) * 1000)
+    clock = Date()
+    _ = HairModel.chance(of: CIImage(data: long)!, width: 128, height: 128)
+    var (both, either, gap) = (0, 0, 0)
+    for (now, then) in zip(chance, said) {
+        both += now > 127 && then > 127 ? 1 : 0
+        either += now > 127 || then > 127 ? 1 : 0
+        gap += abs(Int(now) - Int(then))
+    }
+    print("hair model: \(both * 100 / max(either, 1))% the same area as the original, \(gap * 100 / said.count / 255)% mean gap, first answer \(first) ms, the next \(Int(Date().timeIntervalSince(clock) * 1000)) ms on this Mac")
+    if both * 100 < either * 90 { complain("hair: the Core ML model does not say what the original says") }
+} else {
+    complain("hair: the model did not run")
+}
+for name in ["long", "long-turned"] {
+    guard let kigurumi = try Kigurumi(photoData: Data(contentsOf: photos.appendingPathComponent("\(name).jpg"))) else { fatalError(name) }
+    guard kigurumi.hair != nil else { complain("\(name): no hair found"); continue }
+    try kigurumi.hairMarked()?.write(to: out.appendingPathComponent("mac-\(name)-hair.jpg"))
+    try Kigurumi.context.jpegRepresentation(of: kigurumi.bare, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)?.write(to: out.appendingPathComponent("mac-\(name)-bare.jpg"))
+    guard name == "long" else { continue }
+    // the hair is black: count the dark cells where the original model is sure of hair, before and after
+    func dark(_ rgba: [UInt8]) -> Int { said.indices.filter { said[$0] > 200 && Int(rgba[$0 * 4]) + Int(rgba[$0 * 4 + 1]) + Int(rgba[$0 * 4 + 2]) < 180 }.count }
+    let (before, after) = (dark(cells(kigurumi.photo)), dark(cells(kigurumi.bare)))
+    print("\(name): dark cells where the hair is: \(before) before, \(after) after painting it out")
+    if before < 500 || after * 20 > before { complain("\(name): the hair is still there") }
 }
 // the smallest size the slider offers, to look at
 try Kigurumi(photoData: Data(contentsOf: photos.appendingPathComponent("woman.jpg")))?.wearing(Mask.all[0], size: 0.6)?.write(to: out.appendingPathComponent("mac-woman-bori-size60.jpg"))

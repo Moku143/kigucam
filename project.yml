@@ -20,6 +20,9 @@ targets:
       - path: Masks              # copied into the app as a folder: a new mask is a new folder, no project change
         type: folder
         buildPhase: resources
+      - path: Models             # the hair model, copied as it is and made ready by the app itself (KiguCam/HairModel.swift)
+        type: folder
+        buildPhase: resources
     info:
       path: KiguCam/Info.plist
       properties:

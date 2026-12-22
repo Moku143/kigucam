@@ -8,15 +8,22 @@ struct Kigurumi {
     let photo: CIImage
     /// People further back come first.
     let faces: [(points: FacePoints, light: Light)]
+    /// The photo with the mask wearers' own hair painted out: long hair would hang out from under a mask.
+    let bare: CIImage
+    /// Where that hair was, white on black. Nil when there was none to paint out.
+    let hair: CIImage?
 
     static let context = CIContext()
 
     init?(photoData: Data) throws {
         // turned upright here, so the note that says how to turn it must go, or it would be turned twice
         guard let photo = CIImage(data: photoData, options: [.applyOrientationProperty: true])?.settingProperties([:]) else { return nil }
+        let seen = try Self.look(at: photo, VNImageRequestHandler(ciImage: photo, options: [:]), side: 512)
+        let found = seen.small.flatMap { Self.hairless(photo, $0, seen.faces.map { Wearer($0.points, $0.light) }) }
         self.photo = photo
-        faces = try Self.faces(in: photo, VNImageRequestHandler(ciImage: photo, options: [:]), lightFrom: 512)
-            .sorted { $0.points.size < $1.points.size }
+        faces = seen.faces.sorted { $0.points.size < $1.points.size }
+        bare = found?.bare ?? photo
+        hair = found?.hair
     }
 
     /// True when there are faces, but every one is turned too far to wear a mask.
@@ -24,16 +31,30 @@ struct Kigurumi {
 
     func wearing(_ mask: Mask, size: Double = Mask.usualSize) -> Data? {
         var wearers = faces.map { Wearer($0.points, $0.light) }
-        let worn = Self.dress(photo, &wearers, in: mask, size: size).settingProperties([:])
-        return Self.context.jpegRepresentation(of: worn, colorSpace: photo.colorSpace ?? CGColorSpace(name: CGColorSpace.displayP3)!,
-                                               options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.93])
+        return file(Self.dress(bare, &wearers, in: mask, size: size))
+    }
+
+    /// For testing recognition: the photo with the hair that gets painted out shown in pink. Remove before the store release.
+    func hairMarked() -> Data? {
+        guard let hair else { return nil }
+        let pink = CIImage(color: CIColor(red: 1, green: 0.1, blue: 0.6, alpha: 0.65)).cropped(to: photo.extent).composited(over: photo)
+        return file(pink.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: photo, kCIInputMaskImageKey: hair]))
+    }
+
+    private func file(_ picture: CIImage) -> Data? {
+        Self.context.jpegRepresentation(of: picture.settingProperties([:]), colorSpace: photo.colorSpace ?? CGColorSpace(name: CGColorSpace.displayP3)!,
+                                        options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.93])
     }
 
     /// One video frame with the masks on. The follower knows the faces of the frames before, which keeps the masks steady.
     static func live(_ frame: CVPixelBuffer, _ follower: inout Follower, in mask: Mask, size: Double) -> CIImage {
         let picture = CIImage(cvPixelBuffer: frame)
-        follower.see((try? faces(in: picture, VNImageRequestHandler(cvPixelBuffer: frame, options: [:]), lightFrom: 256)) ?? [])
-        return dress(picture, &follower.wearers, in: mask, size: size)
+        let seen = try? look(at: picture, VNImageRequestHandler(cvPixelBuffer: frame, options: [:]), side: 256)
+        follower.see(seen?.faces ?? [])
+        // a face missed for a moment keeps its mask on, so its hair stays out as well
+        let small = seen?.small ?? (follower.wearers.contains(where: \.isWorn) ? thumbnail(of: picture, side: 256) : nil)
+        let bare = small.flatMap { hairless(picture, $0, follower.wearers)?.bare } ?? picture
+        return dress(bare, &follower.wearers, in: mask, size: size)
     }
 
     /// Puts the mask on every wearer, people further back first, and notes on each which angle of the mask it got.
@@ -51,9 +72,33 @@ struct Kigurumi {
         return worn.cropped(to: picture.extent)
     }
 
+    // MARK: - Hair
+
+    /// Paints out the own hair of everyone who wears a mask, with what is next to it.
+    private static func hairless(_ picture: CIImage, _ small: Thumbnail, _ wearers: [Wearer]) -> (bare: CIImage, hair: CIImage)? {
+        let heads = wearers.filter(\.isWorn).map { small.cells($0.points) }
+        guard !heads.isEmpty, let chance = HairModel.chance(of: picture, width: small.width, height: small.height),
+              let patch = HairPatch(rgba: small.rgba, chance: chance, width: small.width, height: small.height, faces: heads) else { return nil }
+        func image(_ bytes: [UInt8], _ each: Int, _ space: CGColorSpace, _ alpha: CGImageAlphaInfo) -> CGImage? {
+            CGDataProvider(data: Data(bytes) as CFData).flatMap {
+                CGImage(width: patch.width, height: patch.height, bitsPerComponent: 8, bitsPerPixel: 8 * each, bytesPerRow: patch.width * each, space: space,
+                        bitmapInfo: CGBitmapInfo(rawValue: alpha.rawValue), provider: $0, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+            }
+        }
+        guard let paint = image(patch.paint, 4, CGColorSpace(name: CGColorSpace.sRGB)!, .noneSkipLast),
+              let cover = image(patch.cover, 1, CGColorSpaceCreateDeviceGray(), .none) else { return nil }
+        let e = picture.extent
+        let fit = CGAffineTransform(scaleX: 1 / small.scale, y: 1 / small.scale).concatenating(CGAffineTransform(translationX: e.minX, y: e.minY))
+        // the cover holds amounts, not colours, so it must not be colour-converted
+        let hair = CIImage(cgImage: cover, options: [.colorSpace: NSNull()]).clampedToExtent().transformed(by: fit).cropped(to: e)
+        let bare = CIImage(cgImage: paint).clampedToExtent().transformed(by: fit)
+            .applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: picture, kCIInputMaskImageKey: hair])
+        return (bare.cropped(to: e), hair)
+    }
+
     // MARK: - Faces
 
-    private static func faces(in picture: CIImage, _ handler: VNImageRequestHandler, lightFrom side: Double) throws -> [(points: FacePoints, light: Light)] {
+    private static func look(at picture: CIImage, _ handler: VNImageRequestHandler, side: Double) throws -> (faces: [(points: FacePoints, light: Light)], small: Thumbnail?) {
         let rectangles = VNDetectFaceRectanglesRequest()
         useProcessorInSimulator(rectangles)
         try handler.perform([rectangles])
@@ -65,9 +110,9 @@ struct Kigurumi {
             guard let marks = request.results?.first?.landmarks else { return nil }
             return FacePoints(marks, yaw: box.yaw, pitch: box.pitch, imageSize: picture.extent.size)
         }
-        guard !found.isEmpty else { return [] }
+        guard !found.isEmpty else { return ([], nil) }
         let small = thumbnail(of: picture, side: side)
-        return found.map { ($0, small.light(on: $0)) }
+        return (found.map { ($0, small.light(on: $0)) }, small)
     }
 
     /// The simulator has no Neural Engine and Vision fails there without this. It still puts the points in the wrong
@@ -107,16 +152,18 @@ struct Kigurumi {
         return CGAffineTransform(a: m[0], b: m[1], c: m[2], d: m[3], tx: m[4], ty: m[5])
     }
 
-    // MARK: - Small copy for measuring light
+    // MARK: - Small copy for measuring light and finding hair
 
     private struct Thumbnail {
         let rgba: [UInt8], width: Int, height: Int, scale: Double
 
-        func light(on face: FacePoints) -> Light {
+        /// A face of the photo in the cells of this copy.
+        func cells(_ face: FacePoints) -> FacePoints {
             func s(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * scale, y: p.y * scale) }
-            return Light.measure(rgba: rgba, width: width, height: height,
-                                 face: FacePoints(leftEye: s(face.leftEye), rightEye: s(face.rightEye), nose: s(face.nose), mouth: s(face.mouth), chin: s(face.chin)))
+            return FacePoints(leftEye: s(face.leftEye), rightEye: s(face.rightEye), nose: s(face.nose), mouth: s(face.mouth), chin: s(face.chin))
         }
+
+        func light(on face: FacePoints) -> Light { Light.measure(rgba: rgba, width: width, height: height, face: cells(face)) }
     }
 
     private static func thumbnail(of photo: CIImage, side: Double) -> Thumbnail {
