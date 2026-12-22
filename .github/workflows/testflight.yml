@@ -3,9 +3,10 @@ name: TestFlight
 # Manual: Actions → TestFlight → Run workflow. No Mac and no certificates needed: Apple signs in the cloud with the API key.
 # Before the first run:
 #   1. register the bundle id (project.yml › PRODUCT_BUNDLE_IDENTIFIER) and create the app in App Store Connect
-#   2. add three repository secrets (Settings → Secrets and variables → Actions):
-#      ASC_KEY_ID   ASC_ISSUER_ID   ASC_KEY_P8 (the whole .p8 file)
-#      The key needs the Admin role: Apple's cloud signing refuses less. APPLE_TEAM_ID is optional.
+#   2. add one repository secret (Settings → Secrets and variables → Actions):
+#      ASC_KEY_P8 = the whole text of AuthKey_<KEY below>.p8
+#      The key needs the Admin role: Apple's cloud signing refuses less.
+# TEAM, KEY and ISS are identifiers, not secrets: they do nothing without the .p8 file.
 on:
   workflow_dispatch:
 
@@ -14,16 +15,15 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 45
     env:
-      TEAM: ${{ secrets.APPLE_TEAM_ID || '9865Z67LR4' }}
-      KEY: ${{ secrets.ASC_KEY_ID }}
-      ISS: ${{ secrets.ASC_ISSUER_ID }}
+      TEAM: 9865Z67LR4
+      KEY: BF88MQ83MU
+      ISS: 94bf3068-1502-4c69-9e87-1f4216194f3e
       P8: ${{ secrets.ASC_KEY_P8 }}
     steps:
       - uses: actions/checkout@v4
-      - name: Check secrets
+      - name: Check the key
         run: |
-          for v in KEY ISS P8; do [ -n "${!v}" ] || { echo "::error::Missing secret for $v (see the top of testflight.yml)"; exit 1; }; done
-          case "$P8" in *"BEGIN PRIVATE KEY"*) ;; *) echo "::error::ASC_KEY_P8 must be the contents of the .p8 file"; exit 1;; esac
+          case "$P8" in *"BEGIN PRIVATE KEY"*"END PRIVATE KEY"*) ;; *) echo "::error::The secret ASC_KEY_P8 is missing, or is not the whole .p8 file"; exit 1;; esac
       - name: Newest Xcode (26 or later)
         run: |
           latest=$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | grep -viE 'beta|rc|candidate' | sort -V | tail -1)

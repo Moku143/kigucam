@@ -17,7 +17,7 @@
 ## Mac 없이 빌드하기 (GitHub Actions)
 
 - **iOS build**: 올릴 때마다 맥 서버에서 앱을 만들고, 시험 사진에 모든 탈을 씌워 보고, 화면을 찍어 `ci-output` 브랜치에 남깁니다.
-- **TestFlight**: 직접 실행합니다. 저장소 비밀값 3개(`ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`)가 필요합니다.
+- **TestFlight**: 직접 실행합니다. 저장소 비밀값 1개(`ASC_KEY_P8`, `AuthKey_BF88MQ83MU.p8` 파일의 내용 전체)가 필요합니다.
   번들 ID는 `app.kigurumicam.ios`입니다. 이름은 App Store Connect와 `project.yml`의 `CFBundleDisplayName`에서 바꿉니다.
 
 ## 탈 추가하기
