@@ -2,7 +2,7 @@
 // up (red and green; 0.5 means stay), in parts of `reach`. Core Image's own displacement filter cannot do this:
 // it ignores a map that is the same everywhere.
 //
-// Made into Models/Remap-*.metallib by .github/workflows/probe.yml (xcrun metal -fcikernel, metallib -cikernel).
+// Made into Models/Remap-*.metallib by .github/workflows/kernel.yml (xcrun metal -fcikernel, metallib -cikernel).
 #include <CoreImage/CoreImage.h>
 
 extern "C" {

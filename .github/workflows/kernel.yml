@@ -1,7 +1,8 @@
-name: Probe
+name: Kernel
 
-# Makes the Core Image kernel of Tools/remap ready for Macs, iPhones and the simulator (Models/Remap-*.metallib come
-# from here, by way of the ci-probe branch), and runs Tools/probe, which prints what Core Image does on this Mac.
+# Manual, and only after Tools/remap/Remap.ci.metal has changed: makes the Core Image kernel ready for iPhones, the
+# simulator and Macs, and leaves the three files on the ci-kernel branch. Copy them into Models/ by hand.
+# This runs with the runner's own Xcode: from Xcode 26 on, the Metal compiler is a separate download.
 on:
   workflow_dispatch:
     inputs:
@@ -12,7 +13,7 @@ permissions:
   contents: write
 
 jobs:
-  probe:
+  kernel:
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 15
     steps:
@@ -25,11 +26,9 @@ jobs:
             xcrun -sdk $sdk metal -c -fcikernel $min Tools/remap/Remap.ci.metal -o /tmp/$sdk.air
             xcrun -sdk $sdk metallib -cikernel /tmp/$sdk.air -o out/Remap-$sdk.metallib
           done
-          ls -la out; cp out/Remap-macosx.metallib default.metallib
-      - run: swiftc -O -swift-version 5 -o probe Tools/probe/main.swift && ./probe | tee out/probe.txt
+          ls -la out
       - name: Keep
-        if: always()
         run: |
-          cd out && git init -q && git checkout -q -b ci-probe && git add -A
-          git -c user.name=ci -c user.email=ci@kigucam commit -q -m "probe ${{ github.run_id }}"
-          git push -qf https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }} ci-probe
+          cd out && git init -q && git checkout -q -b ci-kernel && git add -A
+          git -c user.name=ci -c user.email=ci@kigucam commit -q -m "kernel ${{ github.run_id }}"
+          git push -qf https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }} ci-kernel

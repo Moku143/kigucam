@@ -44,6 +44,12 @@ final class KigurumiTests: XCTestCase {
         XCTAssertGreaterThan(Double(both), 0.9 * Double(either))
     }
 
+    /// Hair is painted out with the real picture beside it, which takes the kernel made by Tools/remap.
+    func testTheKernelThatMovesThePictureIsThere() throws {
+        let remap = try XCTUnwrap(Kigurumi.remap)
+        print("kernel that moves the picture:", remap.isMetal ? "Metal" : "old language (the Metal one did not load)")
+    }
+
     func testAPhotoWithoutAFaceStaysAsItIs() throws {
         let blank = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 400)).jpegData(withCompressionQuality: 0.9) {
             UIColor.systemTeal.setFill(); $0.fill(CGRect(x: 0, y: 0, width: 300, height: 400))

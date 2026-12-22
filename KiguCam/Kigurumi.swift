@@ -95,9 +95,9 @@ struct Kigurumi {
         let hair = amounts(cover).cropped(to: e)
         var fill = CIImage(cgImage: paint).clampedToExtent().transformed(by: fit)
         let reach = 2 * e.width                                               // no cell takes its picture from further away than the picture is wide
-        if let pull, let sharp = image(patch.sharp, patch.width, 1, CGColorSpaceCreateDeviceGray(), CGImageAlphaInfo.none.rawValue),
-           let moves = moves(patch.shift.map { CGFloat($0) / small.scale * pull / reach }, patch.width) {
-            let moved = picture.clampedToExtent().applyingFilter("CIDisplacementDistortion", parameters: ["inputDisplacementImage": amounts(moves), kCIInputScaleKey: reach])
+        if let remap, let sharp = image(patch.sharp, patch.width, 1, CGColorSpaceCreateDeviceGray(), CGImageAlphaInfo.none.rawValue),
+           let moves = moves(patch.shift.map { CGFloat($0) / small.scale / reach }, patch.width),
+           let moved = remap.kernel.apply(extent: e, roiCallback: { index, part in index == 0 ? e : part }, arguments: [picture.clampedToExtent(), amounts(moves), reach]) {
             fill = moved.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: fill, kCIInputMaskImageKey: amounts(sharp)])
         }
         let bare = fill.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: picture, kCIInputMaskImageKey: hair])
@@ -112,27 +112,33 @@ struct Kigurumi {
         }
     }
 
-    /// A picture for Core Image's displacement filter: for every cell, how far to the side its picture comes from,
-    /// as a part of the filter's scale (between -0.5 and 0.5). Red says sideways, green up and down (never here).
+    /// A picture for `remap`: for every cell, how far to the side its picture comes from, as a part of the reach
+    /// (between -0.5 and 0.5). Red says sideways, green up and down (never, here).
     private static func moves(_ parts: [CGFloat], _ width: Int) -> CGImage? {
         var cells = [UInt16](repeating: 32768, count: parts.count * 4)
         for (i, part) in parts.enumerated() { cells[i * 4] = UInt16(max(0, min(65535, 32768 + part * 65535))) }
         return image(cells, width, 4, CGColorSpace(name: CGColorSpace.sRGB)!, CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue)
     }
 
-    /// Core Image's displacement filter takes each point of a picture from somewhere else, as a second picture says.
-    /// Apple does not write down which way a value points, so it is measured once, on a ramp that gets brighter to
-    /// the right: 1 when a value above the middle takes the picture from the right, -1 from the left, and nil when
-    /// the filter does something else altogether. Then hair is painted with the soft guess only.
-    static let pull: CGFloat? = {
-        guard let ramp = image((0..<4 * 64).map { UInt8($0 % 64 * 4) }, 64, 1, CGColorSpaceCreateDeviceGray(), CGImageAlphaInfo.none.rawValue),
-              let four = moves([CGFloat](repeating: 4.0 / 64, count: 4 * 64), 64) else { return nil }
-        func amounts(_ image: CGImage) -> CIImage { CIImage(cgImage: image, options: [.colorSpace: NSNull()]).clampedToExtent() }
-        let moved = amounts(ramp).applyingFilter("CIDisplacementDistortion", parameters: ["inputDisplacementImage": amounts(four), kCIInputScaleKey: 64])
-        var seen = [UInt8](repeating: 0, count: 4)
-        context.render(moved, toBitmap: &seen, rowBytes: 4, bounds: CGRect(x: 32, y: 1, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
-        let from = Double(seen[0]) / 4 - 32                                   // the ramp says where this point was taken from
-        return abs(abs(from) - 4) < 1 ? (from > 0 ? 1 : -1) : nil
+    /// Takes each point of a picture from somewhere else, as a second picture says (Tools/remap). Core Image's own
+    /// displacement filter cannot do this: it ignores a map that is the same everywhere. Nil when no kernel can be
+    /// made; then hair is painted with the soft guess only.
+    static let remap: (kernel: CIKernel, isMetal: Bool)? = {
+        #if targetEnvironment(simulator)
+        let made = "iphonesimulator"
+        #elseif os(macOS)
+        let made = "macosx"
+        #else
+        let made = "iphoneos"
+        #endif
+        if let file = Bundle.main.url(forResource: "Models", withExtension: nil)?.appendingPathComponent("Remap-\(made).metallib"),
+           let ready = try? Data(contentsOf: file), let kernel = try? CIKernel(functionName: "remap", fromMetalLibraryData: ready) {
+            return (kernel, true)
+        }
+        // The same in the old kernel language. Apple has marked it as going away for years, but where it still
+        // works it is better than a blur.
+        let old = "kernel vec4 remap(sampler src, sampler map, float reach) { vec2 d = (sample(map, samplerCoord(map)).rg - 0.5) * reach; return sample(src, samplerTransform(src, destCoord() + d)); }"
+        return CIKernel(source: old).map { ($0, false) }
     }()
 
     // MARK: - Faces

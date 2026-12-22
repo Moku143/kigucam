@@ -101,10 +101,9 @@ if let chance = HairModel.chance(of: CIImage(data: long)!, width: 128, height: 1
 } else {
     complain("hair: the model did not run")
 }
-// The hair is painted out with the real picture beside it, moved sideways by a Core Image filter whose direction is
-// measured, not documented: here is what was measured on this Mac.
-print("moving the picture sideways:", Kigurumi.pull.map { "a value above the middle takes it from the \($0 > 0 ? "right" : "left")" } ?? "the filter does not do what is needed")
-if Kigurumi.pull == nil { complain("hair: Core Image's displacement filter cannot be used, so what is painted over hair will be blurred") }
+// The hair is painted out with the real picture beside it, moved there by a small Core Image kernel (Tools/remap).
+print("moving the picture sideways:", Kigurumi.remap.map { $0.isMetal ? "the Metal kernel" : "the kernel in the old language (the Metal one did not load)" } ?? "no kernel")
+if Kigurumi.remap == nil { complain("hair: no kernel to move the picture with, so what is painted over hair will be blurred") }
 /// How much each cell differs from the next one to the right and below, on average over the cells asked for.
 func detail(_ rgba: [UInt8], side: Int, where isIn: (Int, Int) -> Bool) -> Double {
     func light(_ x: Int, _ y: Int) -> Int { (0..<3).reduce(0) { $0 + Int(rgba[(y * side + x) * 4 + $1]) } }
