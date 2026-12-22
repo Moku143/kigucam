@@ -10,7 +10,8 @@ struct Kigurumi {
     private static let context = CIContext()
 
     init?(photoData: Data) throws {
-        guard let photo = CIImage(data: photoData, options: [.applyOrientationProperty: true]) else { return nil }
+        // turned upright here, so the note that says how to turn it must go, or it would be turned twice
+        guard let photo = CIImage(data: photoData, options: [.applyOrientationProperty: true])?.settingProperties([:]) else { return nil }
         self.photo = photo
         let small = Self.thumbnail(of: photo)
         faces = try Self.findFaces(in: photo)
@@ -25,7 +26,7 @@ struct Kigurumi {
             return Self.lit(head, by: face.light, scale: place.scale)
                 .transformed(by: Self.transform(place, head: head, photo: photo))
                 .composited(over: picture)
-        }.cropped(to: photo.extent)
+        }.cropped(to: photo.extent).settingProperties([:])
         return Self.context.jpegRepresentation(of: worn, colorSpace: photo.colorSpace ?? CGColorSpace(name: CGColorSpace.displayP3)!,
                                                options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.93])
     }
