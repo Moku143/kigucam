@@ -1,16 +1,35 @@
 name: Probe
 
-# Temporary: runs Tools/probe on a Mac and prints what it finds.
+# Makes the Core Image kernel of Tools/remap ready for Macs, iPhones and the simulator (Models/Remap-*.metallib come
+# from here, by way of the ci-probe branch), and runs Tools/probe, which prints what Core Image does on this Mac.
 on:
   workflow_dispatch:
     inputs:
       runner:
         default: macos-15-intel
 
+permissions:
+  contents: write
+
 jobs:
   probe:
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - run: swiftc -O -swift-version 5 -o probe Tools/probe/main.swift && ./probe
+      - name: Kernel
+        run: |
+          xcodebuild -version; mkdir -p out
+          for sdk in macosx iphoneos iphonesimulator; do
+            case $sdk in macosx) min="-mmacosx-version-min=13.0";; iphoneos) min="-mios-version-min=17.0";; *) min="-mios-simulator-version-min=17.0";; esac
+            xcrun -sdk $sdk metal -c -fcikernel $min Tools/remap/Remap.ci.metal -o /tmp/$sdk.air
+            xcrun -sdk $sdk metallib -cikernel /tmp/$sdk.air -o out/Remap-$sdk.metallib
+          done
+          ls -la out; cp out/Remap-macosx.metallib default.metallib
+      - run: swiftc -O -swift-version 5 -o probe Tools/probe/main.swift && ./probe | tee out/probe.txt
+      - name: Keep
+        if: always()
+        run: |
+          cd out && git init -q && git checkout -q -b ci-probe && git add -A
+          git -c user.name=ci -c user.email=ci@kigucam commit -q -m "probe ${{ github.run_id }}"
+          git push -qf https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }} ci-probe

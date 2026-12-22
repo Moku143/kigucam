@@ -72,3 +72,14 @@ if let kernel = CIKernel(source: source) {
 } else {
     print("old kernel language: not available")
 }
+
+// the same as a Metal kernel, made ready beforehand (the supported way)
+for name in ["default.metallib"] {
+    do {
+        let kernel = try CIKernel(functionName: "remap", fromMetalLibraryData: Data(contentsOf: URL(fileURLWithPath: name)))
+        let out = kernel.apply(extent: ramp.extent, roiCallback: { index, rect in index == 0 ? rect.insetBy(dx: -64, dy: -64) : rect }, arguments: [ramp.clampedToExtent(), map8(191, 128, 128).clampedToExtent(), 64.0])
+        print("Metal kernel \(name) works:", out.map { seen($0) } ?? [])
+    } catch {
+        print("Metal kernel \(name): \(error)")
+    }
+}
