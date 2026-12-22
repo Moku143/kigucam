@@ -50,7 +50,6 @@ struct HairPatch: Equatable {
         var solid = [Bool](repeating: false, count: count)       // head and hair of any wearer, with a margin round the hair
         var isHair = solid                                        // and without
         var isSkin = [Bool](repeating: false, count: count)       // from the mouth down to the shoulders, generously: not for copying
-        var isThroat = isSkin                                     // the neck below the chin, narrowly: hair across it is filled with neck
         var largest = 0.0
         var anchor = SIMD2<Float>(repeating: 0)
         for face in faces {
@@ -130,12 +129,7 @@ struct HairPatch: Equatable {
             (hair + head).forEach { solid[$0] = true }
             head.forEach { isHair[$0] = true }
             if s > largest { (largest, anchor) = (s, SIMD2(Float(cx), Float(cy))) }
-            for y in ys {
-                for i in y * width + x0..<y * width + x1 where isNeck(i) {
-                    isSkin[i] = true
-                        if abs(Double(i % width) - neck) < 0.3 * s, Double(y) > Double(face.chin.y) + 0.05 * s { isThroat[i] = true }
-                }
-            }
+            for y in ys { for i in y * width + x0..<y * width + x1 where isNeck(i) { isSkin[i] = true } }
         }
         guard largest > 0 else { return nil }
 
@@ -177,10 +171,10 @@ struct HairPatch: Equatable {
         let weight: [Float] = (0..<count).map { cover[$0] >= 128 ? 0 : isSkin[$0] ? 0.04 : 1 }
         let paint = Self.filled(rgba, width, height, weight: weight)
         // The real thing: for every cell that is mostly painted over, a place in the rest of the picture that fits there.
-        // Hair that hangs across the throat is filled with throat; nothing else is ever filled with skin.
+        // Never skin: where hair hangs across the neck it is not known how much of it lies in front of the neck and
+        // how much beside it, and a neck that comes out a little slim is better than one with a lump on it.
         let hole = cover.map { $0 >= 128 }
-        let from = Self.pieces(paint, width, height, hole: hole, kind: (0..<count).map { isThroat[$0] ? 1 : isSkin[$0] ? 2 : 0 },
-                               unit: Float(largest), before: stay)
+        let from = Self.pieces(paint, width, height, hole: hole, skin: isSkin, unit: Float(largest), before: stay)
         self.width = width
         self.height = height
         self.cover = cover
@@ -192,7 +186,7 @@ struct HairPatch: Equatable {
             return q < 0 ? .zero : SIMD2(Float(q % width - i % width), Float(q / width - i / width))
         }
         sharp = (0..<count).map { hole[$0] && from[$0] < 0 ? 0 : 255 }       // what is not in the hole is its own place
-        tint = Self.levelled(paint, from, width, height, isThroat: isThroat, reach: max(2, Int((0.3 * largest).rounded())))
+        tint = Self.levelled(paint, from, width, height, reach: max(2, Int((0.3 * largest).rounded())))
     }
 
     /// How far a colour is from a set of colours, counted in how widely the set itself is spread (0 = its middle).
@@ -252,13 +246,12 @@ struct HairPatch: Equatable {
     private struct Level {
         let width: Int, height: Int
         var colour: [Int32]                                               // 3 a cell
-        var hole: [Bool]
-        var kind: [UInt8]                                                 // 0 anything, 1 throat, 2 other skin
+        var hole: [Bool], skin: [Bool]
 
         /// The same at half the size. What is partly hole is hole: only what is real all through counts as real.
         var halved: Level {
             let (w, h) = ((width + 1) / 2, (height + 1) / 2)
-            var half = Level(width: w, height: h, colour: [Int32](repeating: 0, count: w * h * 3), hole: [Bool](repeating: false, count: w * h), kind: [UInt8](repeating: 0, count: w * h))
+            var half = Level(width: w, height: h, colour: [Int32](repeating: 0, count: w * h * 3), hole: [Bool](repeating: false, count: w * h), skin: [Bool](repeating: false, count: w * h))
             for y in 0..<h {
                 for x in 0..<w {
                     var (sum, n) = (SIMD3<Int32>(repeating: 0), Int32(0))
@@ -267,7 +260,7 @@ struct HairPatch: Equatable {
                         sum &+= SIMD3(colour[i * 3], colour[i * 3 + 1], colour[i * 3 + 2])
                         n += 1
                         if hole[i] { half.hole[o] = true }
-                        half.kind[o] = max(half.kind[o], kind[i])
+                        if skin[i] { half.skin[o] = true }
                     }
                     for c in 0..<3 { half.colour[o * 3 + c] = sum[c] / max(n, 1) }
                 }
@@ -288,11 +281,10 @@ struct HairPatch: Equatable {
     /// set the small answer right.
     ///
     /// - picture: 4 bytes a cell
-    /// - kind: 0 for most cells. 2 is skin that stays and is never copied. 1 is the throat: skin too, but hair that
-    ///   hangs across it is filled with throat, and with nothing else.
+    /// - skin: real picture that is not for copying, and not for judging a place by: the neck beside the hole
     /// - unit: the size of a face, in cells
     /// - before: in video, the answer for the frame before, to stay with where it still fits
-    private static func pieces(_ picture: [UInt8], _ width: Int, _ height: Int, hole: [Bool], kind: [UInt8], unit: Float, before: [Int32]?) -> [Int32] {
+    private static func pieces(_ picture: [UInt8], _ width: Int, _ height: Int, hole: [Bool], skin: [Bool], unit: Float, before: [Int32]?) -> [Int32] {
         let reach = 3                                                     // a cell is judged by the 7 x 7 cells round it
         // What a place costs besides how badly it fits, counted like the fit: in squared steps of colour (of 255).
         let (tollAcross, tollDown): (Float, Float) = (40, 160)            // being one face away, sideways or up and down
@@ -301,7 +293,8 @@ struct HairPatch: Equatable {
         let (tight, thick, plain): (Float, Float, Float) = (2000, 0.5, 60)  // lying nearer the hole than half a face, where there is pattern
         let loyal: Float = 300                                            // (off) for the place it had the last time, in video
         let slow: Int32 = 3
-        var levels = [Level(width: width, height: height, colour: (0..<width * height * 3).map { Int32(picture[$0 / 3 * 4 + $0 % 3]) }, hole: hole, kind: kind)]
+        let climbs = 2                                                    // looks round the best place for a better one
+        var levels = [Level(width: width, height: height, colour: (0..<width * height * 3).map { Int32(picture[$0 / 3 * 4 + $0 % 3]) }, hole: hole, skin: skin)]
         // Video: while most of the hole can keep the places it had, nothing is laid out anew. The cells keep them,
         // and the few that cannot (the head has moved over them) join their neighbours. Laid out anew every time,
         // the filling would be a different one every time, and flicker.
@@ -316,7 +309,7 @@ struct HairPatch: Equatable {
             let size = max(1, unit / Float(1 << depth))                   // a face, in cells of this size
             // In which order: from the edge of the hole inwards, and from the sides three times as fast as from above
             // and below. What lies behind a head is most like what lies beside it; below are the shoulders.
-            var far = (0..<count).map { !level.hole[$0] && level.kind[$0] < 2 ? Int32(0) : Int32.max / 2 }
+            var far = (0..<count).map { !level.hole[$0] && !level.skin[$0] ? Int32(0) : Int32.max / 2 }
             for i in 0..<count where far[i] > 0 {
                 let (x, y) = (i % w, i / w)
                 if x > 0 { far[i] = min(far[i], far[i - 1] + 1) }
@@ -355,7 +348,7 @@ struct HairPatch: Equatable {
             level.colour.withUnsafeBufferPointer { real in
                 colour.withUnsafeMutableBufferPointer { colour in
                     for c in order {
-                        let (x, y) = (c % w, c / w), own = level.kind[c] == 1 ? UInt8(1) : 0     // the throat is filled with throat
+                        let (x, y) = (c % w, c / w)
                         var (best, least) = (-1, Float.infinity)
                         // How much goes on round this cell. On a plain wall the nearest place is the best one, and a
                         // smear cannot be seen; a pattern or an edge has to come in whole pieces from further away.
@@ -363,7 +356,7 @@ struct HairPatch: Equatable {
                         for dy in -reach...reach where y + dy >= 0 && y + dy < h {
                             for dx in -reach...reach where x + dx >= 0 && x + dx < w {
                                 let t = c + dy * w + dx
-                                guard isThere[t], level.kind[t] == own else { continue }
+                                guard isThere[t], !level.skin[t] else { continue }
                                 let v = SIMD3(Float(colour[t * 3]), Float(colour[t * 3 + 1]), Float(colour[t * 3 + 2]))
                                 mean += v
                                 square += (v * v).sum()
@@ -377,14 +370,14 @@ struct HairPatch: Equatable {
                         func take(_ qx: Int, _ qy: Int, bonus: Float = 0) {
                             guard qx >= 0, qx < w, qy >= 0, qy < h else { return }
                             let q = qy * w + qx
-                            guard q != best, !level.hole[q], level.kind[q] == own else { return }
+                            guard q != best, !level.hole[q], !level.skin[q] else { return }
                             var cost = across * Float(abs(qx - x)) + down * Float(abs(qy - y)) + narrow * max(0, 1 - Float(room[q]) / enough) - bonus
                             guard cost < least else { return }
                             var (sum, n, lost) = (Int32(0), Int32(0), Int32(0))
                             for dy in -reach...reach where y + dy >= 0 && y + dy < h {
                                 for dx in -reach...reach where x + dx >= 0 && x + dx < w {
                                     let t = c + dy * w + dx
-                                    guard isThere[t], level.kind[t] == own else { continue }           // skin beside the hole is not there to be matched
+                                    guard isThere[t], !level.skin[t] else { continue }                  // skin beside the hole is not there to be matched
                                     let (sx, sy) = (qx + dx, qy + dy)
                                     guard sx >= 0, sx < w, sy >= 0, sy < h, !level.hole[sy * w + sx] else { lost += 1; continue }
                                     n += 1
@@ -410,7 +403,7 @@ struct HairPatch: Equatable {
                         // keeps its own without asking: if one gave way to a better fit, its neighbours would no longer
                         // fit it, and the whole piece would give way after it, time and again.
                         if depth == 0, let q = before?[c], q >= 0 {
-                            if isSettled, !level.hole[Int(q)], level.kind[Int(q)] == own {
+                            if isSettled, !level.hole[Int(q)], !level.skin[Int(q)] {
                                 took[c] = q
                                 isThere[c] = true
                                 for k in 0..<3 { colour[c * 3 + k] = real[Int(q) * 3 + k] }
@@ -445,6 +438,13 @@ struct HairPatch: Equatable {
                             }
                         }
                         guard best >= 0 else { continue }
+                        // and a look round the best place: one cell further may fit better still (a slanting line does
+                        // not go on straight across)
+                        for _ in 0..<climbs {
+                            let (bx, by) = (best % w, best / w)
+                            take(bx - 1, by); take(bx + 1, by); take(bx, by - 1); take(bx, by + 1)
+                            if best == by * w + bx { break }
+                        }
                         took[c] = Int32(best)
                         isThere[c] = true
                         for k in 0..<3 { colour[c * 3 + k] = real[best * 3 + k] }
@@ -460,15 +460,14 @@ struct HairPatch: Equatable {
     /// For every copied cell, how much brighter the soft guess is there than what was copied, on average over the piece
     /// round it (pieces are cells side by side that come from places side by side), up to `reach` cells away. Added to
     /// the copy, each piece keeps its own pattern and takes the brightness of where it now lies.
-    private static func levelled(_ paint: [UInt8], _ from: [Int32], _ width: Int, _ height: Int, isThroat: [Bool], reach: Int) -> [SIMD3<Float>] {
+    private static func levelled(_ paint: [UInt8], _ from: [Int32], _ width: Int, _ height: Int, reach: Int) -> [SIMD3<Float>] {
         let count = width * height
         let linear = (0..<256).map { v -> Float in
             let c = Float(v) / 255
             return c <= 0.04045 ? c / 12.92 : powf((c + 0.055) / 1.055, 2.4)
         }
         func light(_ i: Int) -> SIMD3<Float> { SIMD3(linear[Int(paint[i * 4])], linear[Int(paint[i * 4 + 1])], linear[Int(paint[i * 4 + 2])]) }
-        // (the throat is left as it is: the soft guess there is mostly not skin)
-        let moved = (0..<count).map { from[$0] >= 0 && !isThroat[$0] ? from[$0] - Int32($0) : Int32.min }
+        let moved = (0..<count).map { from[$0] >= 0 ? from[$0] - Int32($0) : Int32.min }
         var now = (0..<count).map { moved[$0] == .min ? SIMD3<Float>(repeating: 0) : light($0) - light(Int(from[$0])) }
         for (lines, along, step, other) in [(height, width, 1, width), (width, height, width, 1)] {
             var next = now
