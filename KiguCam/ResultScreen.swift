@@ -15,7 +15,7 @@ struct ResultScreen: View {
     @State private var made: Made?
     @State private var isWorking = true
     @State private var isSaved = false
-    @State private var showsFaces = false
+    @State private var showsFaces = true          // while recognition is being tested, the points come first
     @State private var message: String?
 
     var body: some View {
@@ -46,6 +46,7 @@ struct ResultScreen: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
         .task(id: mask.id) { await wear() }
+        .onChange(of: mask.id) { showsFaces = false }
         .onDisappear { try? FileManager.default.removeItem(at: Self.shared) }
         .sensoryFeedback(.success, trigger: isSaved) { _, now in now }
     }
