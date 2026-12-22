@@ -123,11 +123,18 @@ struct Kigurumi {
     /// down (a cell is 1 / scale points; `fit` lays the cells over the picture). Nil without a kernel to do it.
     static func copied(_ picture: CIImage, from shift: [SIMD2<Float>], _ width: Int, _ fit: CGAffineTransform, scale: Double) -> CIImage? {
         let e = picture.extent
-        let reach = 2 * max(e.width, e.height)                                // no cell takes its picture from further away than the picture is long
         // Red says how far to the right and green how far up, as parts of the reach (-0.5...0.5, kept as 0...1).
+        // Core Image keeps such a picture in half-precision numbers, which have 11 binary places, and cuts off the
+        // rest. So the reach is a power of two and every move a whole number of 2048ths of it (4 points in a photo
+        // of 12 megapixels, 2 in a video frame): those it keeps as they are. A move by a part of a point would
+        // also blur what it moves, as reading between the points always does.
+        var reach: CGFloat = 2048                                             // no cell takes its picture from further away than the picture is long
+        while reach < 2 * max(e.width, e.height) { reach *= 2 }
+        let step = Float(1 / scale) / Float(reach / 2048)                     // 2048ths of the reach for every cell
         // Cells count downwards, Core Image upwards.
-        let part = Float(1 / (scale * reach))
-        guard let remap, let moves = fine(shift.count, width, each: { SIMD3(0.5 + part * shift[$0].x, 0.5 - part * shift[$0].y, 0.5) }) else { return nil }
+        guard let remap, let moves = fine(shift.count, width, each: {
+            SIMD3(0.5 + (step * shift[$0].x).rounded() / 2048, 0.5 - (step * shift[$0].y).rounded() / 2048, 0.5)
+        }) else { return nil }
         return remap.kernel.apply(extent: e, roiCallback: { index, part in index == 0 ? e : part }, arguments: [picture.clampedToExtent(), amounts(moves, fit, exact: true), reach])
     }
 
@@ -156,8 +163,10 @@ struct Kigurumi {
     private static func fine(_ count: Int, _ width: Int, each: (Int) -> SIMD3<Float>) -> CGImage? {
         var cells = [UInt16](repeating: 65535, count: count * 4)
         for i in 0..<count {
-            let v = each(i).clamped(lowerBound: SIMD3(repeating: 0), upperBound: SIMD3(repeating: 1)) * 65535
-            (cells[i * 4], cells[i * 4 + 1], cells[i * 4 + 2]) = (UInt16(v.x), UInt16(v.y), UInt16(v.z))
+            // (rounded up: Core Image cuts numbers off when it takes them over, and what was a hair under the amount
+            // meant would come out a whole step under it)
+            let v = each(i).clamped(lowerBound: SIMD3(repeating: 0), upperBound: SIMD3(repeating: 1))
+            for k in 0..<3 { cells[i * 4 + k] = UInt16((Double(v[k]) * 65535).rounded(.up)) }
         }
         return image(cells, width, 4, CGColorSpace(name: CGColorSpace.sRGB)!, CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder16Little.rawValue)
     }
