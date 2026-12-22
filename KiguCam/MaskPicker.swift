@@ -32,3 +32,7 @@ struct MaskPicker: View {
         .sensoryFeedback(.selection, trigger: mask.id)
     }
 }
+
+extension Mask {
+    var thumbnail: UIImage? { UIImage(contentsOfFile: url("thumb.webp").path) }
+}

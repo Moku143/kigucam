@@ -5,7 +5,7 @@ name: iOS build
 on:
   push:
     branches: [main]
-    paths-ignore: ['docs/**', '**/*.md', 'Tools/**', '.github/workflows/testflight.yml']
+    paths-ignore: ['docs/**', '**/*.md', 'Tools/maskmaker/**', '.github/workflows/testflight.yml']
   workflow_dispatch:
     inputs:
       runner:
@@ -26,6 +26,10 @@ jobs:
           latest=$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | grep -viE 'beta|rc|candidate' | sort -V | tail -1)
           [ -n "$latest" ] || { echo "::error::No Xcode 26 or later on this runner"; exit 1; }
           sudo xcode-select -s "$latest" && xcodebuild -version
+      - name: Faces, with the Mac's own Vision (the simulator's puts the points in the wrong place)
+        run: |
+          set -o pipefail; mkdir -p out
+          swiftc -O -swift-version 5 -o maccheck Tools/maccheck/main.swift KiguCam/{Kigurumi,Mask,MaskFit,Light}.swift && ./maccheck out | tee out/faces.txt
       - name: iPhone simulator
         run: |
           rt=$(xcrun simctl list runtimes | grep -E "^iOS" | tail -1 | grep -o "com.apple.CoreSimulator.SimRuntime[^ )]*")

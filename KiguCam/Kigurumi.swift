@@ -1,6 +1,5 @@
 import CoreImage
 import ImageIO
-import UIKit
 import Vision
 
 /// A photo with its faces found, ready to wear any mask. Everything runs on the device.
@@ -48,7 +47,8 @@ struct Kigurumi {
         }
     }
 
-    /// The simulator has no Neural Engine and Vision fails there without this.
+    /// The simulator has no Neural Engine and Vision fails there without this. It still puts the points in the wrong
+    /// place there (an Apple bug), so Tools/maccheck checks them on a Mac, where Vision works as on an iPhone.
     private static func useProcessorInSimulator(_ request: VNRequest) {
         #if targetEnvironment(simulator)
         request.usesCPUOnly = true
@@ -142,7 +142,6 @@ extension Mask {
         do { return try load(from: folder) } catch { fatalError("Masks are missing from the app: \(error)") }
     }()
 
-    func url(of view: View) -> URL { Self.folder.appendingPathComponent(id).appendingPathComponent(view.file) }
-
-    var thumbnail: UIImage? { UIImage(contentsOfFile: Self.folder.appendingPathComponent(id).appendingPathComponent("thumb.webp").path) }
+    func url(of view: View) -> URL { url(view.file) }
+    func url(_ file: String) -> URL { Self.folder.appendingPathComponent(id).appendingPathComponent(file) }
 }
