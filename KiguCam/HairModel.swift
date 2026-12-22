@@ -61,10 +61,11 @@ enum HairModel {
         let e = picture.extent
         let cell = CGSize(width: e.width / CGFloat(width), height: e.height / CGFloat(height))
         for face in faces {
-            let (size, x, y) = (face.size, (face.leftEye.x + face.rightEye.x) / 2, (face.leftEye.y + face.rightEye.y) / 2)
+            let size = face.size
+            let x = Double(face.leftEye.x + face.rightEye.x) / 2, y = Double(face.leftEye.y + face.rightEye.y) / 2
             guard size >= 4, size <= Double(max(width, height)), x >= 0, x < Double(width), y >= 0, y < Double(height) else { continue }
             // a square of 5.5 faces with the eyes 1.65 faces under its top: long hair ends inside it
-            let (side, left, top) = (Int((5.5 * size).rounded()), Int((x - 2.75 * size).rounded()), Int((y - 1.65 * size).rounded()))
+            let side = Int((5.5 * size).rounded()), left = Int((x - 2.75 * size).rounded()), top = Int((y - 1.65 * size).rounded())
             let shown = CGRect(x: e.minX + CGFloat(left) * cell.width, y: e.maxY - CGFloat(top + side) * cell.height,
                                width: CGFloat(side) * cell.width, height: CGFloat(side) * cell.height)
             // (beyond the picture's edge the model is shown the edge's colours)

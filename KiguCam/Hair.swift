@@ -13,6 +13,10 @@ struct HairPatch: Equatable {
     /// such a place (255) or not (0).
     let shift: [SIMD2<Float>]
     let sharp: [UInt8]
+    /// What to add to the copied picture so that the pieces do not show as a patchwork: where two of them meet, each
+    /// fades into the other. On a sharp bookshelf a cut between pieces hardly shows; on a soft background or a wall
+    /// it shows as a crack. Red, green and blue, in linear light (1 = white).
+    let tint: [SIMD3<Float>]
     /// Where the biggest of the heads is: the point between its eyes, in cells. In video the patch is a few frames
     /// old when it is used, and is moved along by as much as this point has moved since.
     let anchor: SIMD2<Float>
@@ -186,6 +190,7 @@ struct HairPatch: Equatable {
             return q < 0 ? .zero : SIMD2(Float(q % width - i % width), Float(q / width - i / width))
         }
         sharp = (0..<count).map { hole[$0] && from[$0] < 0 ? 0 : 255 }       // what is not in the hole is its own place
+        tint = Self.faded(rgba, from, hole: hole, skin: isSkin, width, height, reach: max(1, Int((0.15 * largest).rounded())))
     }
 
     /// How far a colour is from a set of colours, counted in how widely the set itself is spread (0 = its middle).
@@ -460,6 +465,43 @@ struct HairPatch: Equatable {
         }
         guard fromWidth == width, fromHeight == height else { return [Int32](repeating: -1, count: width * height) }
         return from
+    }
+
+    /// Where pieces meet. Every cell of the hole up to `reach` cells away says what would lie here if its own piece
+    /// went on this far; the average of what they say, less what does lie here, is the answer. Inside a piece that
+    /// is nothing at all, and where two pieces go on into each other alike (the folds of a curtain) as well; where
+    /// they differ, each fades into the other over that distance.
+    static func faded(_ picture: [UInt8], _ from: [Int32], hole: [Bool], skin: [Bool], _ width: Int, _ height: Int, reach: Int) -> [SIMD3<Float>] {
+        let count = width * height
+        let linear = (0..<256).map { v -> Float in
+            let c = Float(v) / 255
+            return c <= 0.04045 ? c / 12.92 : powf((c + 0.055) / 1.055, 2.4)
+        }
+        func light(_ i: Int) -> SIMD3<Float> { SIMD3(linear[Int(picture[i * 4])], linear[Int(picture[i * 4 + 1])], linear[Int(picture[i * 4 + 2])]) }
+        let step = reach > 6 ? 2 : 1                                         // a photo's cells are many: every other one says enough
+        let most: Float = 0.1                                                 // a bigger difference than this is the edge of something, and stays
+        var tint = [SIMD3<Float>](repeating: .zero, count: count)
+        for c in 0..<count where hole[c] && from[c] >= 0 {
+            let (x, y) = (c % width, c / width)
+            var (sum, said) = (SIMD3<Float>(repeating: 0), Float(0))
+            for dy in stride(from: -reach, through: reach, by: step) where y + dy >= 0 && y + dy < height {
+                for dx in stride(from: -reach, through: reach, by: step) where x + dx >= 0 && x + dx < width {
+                    let near = c + dy * width + dx
+                    guard hole[near], from[near] >= 0 else { continue }
+                    // The place this cell would have, had it moved as that one did. Where there is no picture
+                    // (a piece taken from right beside the hole cannot go on into it): what that cell itself shows.
+                    let (qx, qy) = (Int(from[near]) % width - dx, Int(from[near]) / width - dy)
+                    let isReal = qx >= 0 && qx < width && qy >= 0 && qy < height && !hole[qy * width + qx] && !skin[qy * width + qx]
+                    sum += light(isReal ? qy * width + qx : Int(from[near]))
+                    said += 1
+                }
+            }
+            guard said > 0 else { continue }
+            let more = sum / said - light(Int(from[c]))
+            let big = max(abs(more.x), abs(more.y), abs(more.z)) / most
+            tint[c] = more / (1 + big * big)
+        }
+        return tint
     }
 
     /// Soft edges: every cell becomes the average of the cells up to `reach` away, sideways and then up and down, twice.

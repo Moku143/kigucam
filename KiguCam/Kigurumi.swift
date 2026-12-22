@@ -91,8 +91,8 @@ struct Kigurumi {
 
     // MARK: - Heads
 
-    /// Paints out what a patch covers: with real picture from elsewhere, each piece moved into place as it is, and
-    /// where there is none to take, with a soft guess.
+    /// Paints out what a patch covers: with real picture from elsewhere, each piece moved into place as it is and
+    /// faded into the pieces beside it, and where there is none to take, with a soft guess.
     /// - scale: cells of the patch for every point of the picture
     /// - moved: how far the head has moved since the patch was made, in points of the picture, y down
     private static func headless(_ picture: CIImage, _ patch: HairPatch, scale: Double, moved: CGPoint = .zero) -> (bare: CIImage, hair: CIImage)? {
@@ -103,8 +103,8 @@ struct Kigurumi {
         let hair = amounts(cover, fit).cropped(to: e)
         var fill = CIImage(cgImage: paint).clampedToExtent().transformed(by: fit)
         if let sharp = image(patch.sharp, patch.width, 1, CGColorSpaceCreateDeviceGray(), CGImageAlphaInfo.none.rawValue),
-           let copied = copied(picture, from: patch.shift, patch.width, fit, scale: scale) {
-            fill = copied.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: fill, kCIInputMaskImageKey: amounts(sharp, fit, exact: true)])
+           let copied = copied(picture, from: patch.shift, patch.width, fit, scale: scale), let level = levelled(copied, by: patch.tint, patch.width, fit) {
+            fill = level.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: fill, kCIInputMaskImageKey: amounts(sharp, fit, exact: true)])
         }
         let bare = fill.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: picture, kCIInputMaskImageKey: hair])
         return (bare.cropped(to: e), hair)
@@ -129,6 +129,19 @@ struct Kigurumi {
         let part = Float(1 / (scale * reach))
         guard let remap, let moves = fine(shift.count, width, each: { SIMD3(0.5 + part * shift[$0].x, 0.5 - part * shift[$0].y, 0.5) }) else { return nil }
         return remap.kernel.apply(extent: e, roiCallback: { index, part in index == 0 ? e : part }, arguments: [picture.clampedToExtent(), amounts(moves, fit, exact: true), reach])
+    }
+
+    /// The picture with `tint` added, cell by cell: red, green and blue in linear light, less than nothing for darker.
+    /// Core Image has no filter that adds what may be less than nothing, so: half of each, which is
+    /// (picture + 0.5 + tint) / 2, then twice that less 0.5.
+    static func levelled(_ picture: CIImage, by tint: [SIMD3<Float>], _ width: Int, _ fit: CGAffineTransform) -> CIImage? {
+        guard let more = fine(tint.count, width, each: { SIMD3(repeating: 0.5) + tint[$0] }) else { return nil }
+        // (cell by cell like the moves: across a meeting of two pieces the amounts jump as the pieces do)
+        return picture.applyingFilter("CIDissolveTransition", parameters: ["inputTargetImage": amounts(more, fit, exact: true), "inputTime": 0.5])
+            .applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: 2, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: 2, z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: 2, w: 0), "inputBiasVector": CIVector(x: -0.5, y: -0.5, z: -0.5, w: 0),
+            ])
     }
 
     private static func image<T>(_ cells: [T], _ width: Int, _ each: Int, _ space: CGColorSpace, _ info: UInt32) -> CGImage? {

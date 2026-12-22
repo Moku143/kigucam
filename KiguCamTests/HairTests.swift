@@ -3,7 +3,7 @@ import XCTest
 
 final class HairTests: XCTestCase {
     private let (width, height) = (96, 128)
-    private let green: [UInt8] = [150, 190, 140], pale: [UInt8] = [205, 215, 190], skin: [UInt8] = [230, 200, 180], black: [UInt8] = [35, 35, 40], blue: [UInt8] = [60, 110, 190]
+    private let green: [UInt8] = [150, 190, 140], lighter: [UInt8] = [160, 200, 150], pale: [UInt8] = [205, 215, 190], skin: [UInt8] = [230, 200, 180], black: [UInt8] = [35, 35, 40], blue: [UInt8] = [60, 110, 190]
     private let face = FacePoints(leftEye: CGPoint(x: 42, y: 44), rightEye: CGPoint(x: 54, y: 44), nose: CGPoint(x: 48, y: 52),
                                   mouth: CGPoint(x: 48, y: 58), chin: CGPoint(x: 48, y: 65))
     private func moved(_ face: FacePoints, by dx: Double) -> FacePoints {
@@ -79,7 +79,39 @@ final class HairTests: XCTestCase {
         for (x, y) in [(2, 2), (90, 60), (48, 62), (48, 115)] {
             XCTAssertEqual(patch.shift[y * width + x], .zero)
             XCTAssertEqual(patch.sharp[y * width + x], 255)
+            XCTAssertEqual(patch.tint[y * width + x], .zero)
         }
+        // pieces of one and the same wall have nothing to fade into each other
+        XCTAssertLessThan(try XCTUnwrap(patch.tint.map { ($0 * $0).sum() }.max()), 1e-9)
+    }
+
+    /// Where a piece of one brightness meets a piece of another, most of the step between them goes: each takes on
+    /// some of the other. Where two pieces go on into each other alike, nothing is added, and the pattern stays.
+    /// (A hole 12 cells wide: its left half takes its picture from 20 cells to the left, its right half from 20 to the right.)
+    func testPiecesFadeIntoEachOtherWhereTheyMeet() {
+        let (wide, high) = (80, 12)
+        let hole = (0..<wide * high).map { (34..<46).contains($0 % wide) }
+        let from: [Int32] = (0..<wide * high).map { i in
+            guard hole[i] else { return -1 }
+            return Int32(i % wide < 40 ? i - 20 : i + 20)
+        }
+        func added(_ wall: (Int) -> [UInt8]) -> [SIMD3<Float>] {
+            let rgba: [UInt8] = (0..<wide * high).flatMap { wall($0 % wide) + [255] }
+            return HairPatch.faded(rgba, from, hole: hole, skin: [Bool](repeating: false, count: wide * high), wide, high, reach: 3)
+        }
+        func light(_ v: UInt8) -> Float { powf((Float(v) / 255 + 0.055) / 1.055, 2.4) }
+
+        // a wall that is a little lighter on the right: the two halves of the hole are of two brightnesses
+        let stepped = added { $0 < 40 ? self.green : self.lighter }
+        let before = light(lighter[1]) - light(green[1])
+        for y in 0..<high {
+            let after = before + stepped[y * wide + 40].y - stepped[y * wide + 39].y
+            XCTAssertLessThan(abs(after), before / 3, "row \(y)")
+            for x in [0, 33, 34, 45, 46, 79] { XCTAssertLessThan(abs(stepped[y * wide + x].y), 1e-6, "\(x), \(y)") }      // away from the meeting, nothing
+        }
+        // a wall with a stripe every 10 cells: 20 cells on, either way, the stripes are the same
+        let striped = added { $0 % 10 < 5 ? self.green : self.lighter }
+        XCTAssertLessThan(striped.map { abs($0.y) }.max() ?? 1, 1e-6)
     }
 
     /// Whatever fills the hole is moved as it is: on a striped wall, every cell gets a stripe of its own row's colour.
