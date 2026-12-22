@@ -32,6 +32,7 @@ struct HairPatch: Equatable {
         }
 
         var solid = [Bool](repeating: false, count: count)       // hair of any wearer, with a margin
+        var isHair = solid                                        // and without
         var isSkin = [Bool](repeating: false, count: count)
         var largest = 0.0
         for face in faces {
@@ -80,25 +81,28 @@ struct HairPatch: Equatable {
             // Hair and clothes of one colour: rather leave strands than take the clothes along.
             if more.count > hair.count * 8 / 10 { more.forEach { mine[$0] = false } } else { hair += more }
 
-            hair += Self.spread(&mine, from: hair, steps: max(2, Int((0.07 * s).rounded())), 0..<width, 0..<height, width) { _ in true }
-            hair.forEach { solid[$0] = true }
-            largest = max(largest, s)
-
-            // Skin is the last thing to paint hair with: the face itself, and what has its colour around it.
             // The face and the neck are the last things to paint hair with. By where they are, not by their colour:
             // a wall or a jumper can have the colour of skin.
             let neck = (Double(face.chin.x) + cx) / 2
-            for y in ys {
-                for i in y * width + x0..<y * width + x1 {
-                    let (dx, dy) = ((Double(i % width) - neck) / (0.65 * s), Double(y) - Double(face.chin.y))
-                    if isInFace(i) || (abs(dx) < 1 && dy > -0.5 * s && dy < 0.9 * s) { isSkin[i] = true }
-                }
+            func isFaceOrNeck(_ i: Int) -> Bool {
+                let (dx, dy) = ((Double(i % width) - neck) / (0.65 * s), Double(i / width) - Double(face.chin.y))
+                return isInFace(i) || (abs(dx) < 1 && dy > -0.5 * s && dy < 0.9 * s)
             }
+            // A margin round the hair, for the strands at its edge. Not over the skin of the face and neck: there the
+            // hair ends at a clear line, and a margin would cut a jagged strip off the neck.
+            hair.forEach { isHair[$0] = true }
+            hair += Self.spread(&mine, from: hair, steps: max(2, Int((0.07 * s).rounded())), 0..<width, 0..<height, width) {
+                !(isFaceOrNeck($0) && skinGap(colour($0)) < 2.5)
+            }
+            hair.forEach { solid[$0] = true }
+            largest = max(largest, s)
+            for y in ys { for i in y * width + x0..<y * width + x1 where isFaceOrNeck(i) { isSkin[i] = true } }
         }
         guard largest > 0 else { return nil }
 
         let soft = Self.blurred(solid.map { $0 ? Float(1) : 0 }, width, height, reach: max(1, Int((0.025 * largest).rounded())))
-        var cover = soft.map { UInt8(max(0, min(255, $0 * 255 + 0.5))) }
+        // (the soft edge must not thin the cover on the hair itself, where the margin was held back)
+        var cover = soft.indices.map { isHair[$0] ? 255 : UInt8(max(0, min(255, soft[$0] * 255 + 0.5))) }
         // Video: the model draws the edge of the hair a little differently in every frame. What was covered a moment
         // ago stays covered for a few frames more: too much cover only mirrors some more background, too little flickers.
         let before = before.flatMap { $0.width == width && $0.height == height ? $0 : nil }
@@ -275,7 +279,22 @@ struct HairPatch: Equatable {
         }
         // and trust ends gently, not at a line (the doubt is what gets spread, so that the picture's own edge is no doubt)
         let doubt = blurred(trust.map { 1 - $0 }, width, height, reach: 2)
-        return (shift, trust.indices.map { min(trust[$0], 1 - doubt[$0]) })
+        trust = trust.indices.map { min(trust[$0], 1 - doubt[$0]) }
+        // Between cells, shifts are read as something in between. At the far edge of a gap, a long shift beside none
+        // at all would give a strip of nonsense: so the cells just outside take the shift of the gap beside them.
+        // They show almost nothing of it, the cover is thin there.
+        var isSet = gap
+        for by in [1, width] {                                              // along the row first, then up and down
+            for _ in 0..<2 {
+                let (was, from) = (isSet, shift)
+                for i in 0..<count where !was[i] {
+                    for j in [i - by, i + by] where j >= 0 && j < count && was[j] && (by == width || j / width == i / width) {
+                        (shift[i], trust[i], isSet[i]) = (from[j], trust[j], true)
+                    }
+                }
+            }
+        }
+        return (shift, trust)
     }
 
     /// Soft edges: every cell becomes the average of the cells up to `reach` away, sideways and then up and down, twice.

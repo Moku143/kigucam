@@ -77,7 +77,7 @@ final class HairTests: XCTestCase {
         // mirrored at the edge: the deeper in the hair, the further out it reaches
         XCTAssertLessThan(patch.shift[66 * width + 36], patch.shift[66 * width + 30])
         // and nothing moves where nothing is painted
-        for (x, y) in [(2, 2), (90, 60), (48, 50), (48, 115)] {
+        for (x, y) in [(2, 2), (90, 60), (48, 52), (48, 115)] {
             XCTAssertEqual(patch.shift[y * width + x], 0)
             XCTAssertEqual(patch.sharp[y * width + x], 255)
         }
