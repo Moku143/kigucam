@@ -19,7 +19,9 @@ struct Kigurumi {
         // turned upright here, so the note that says how to turn it must go, or it would be turned twice
         guard let photo = CIImage(data: photoData, options: [.applyOrientationProperty: true])?.settingProperties([:]) else { return nil }
         let seen = try Self.look(at: photo, VNImageRequestHandler(ciImage: photo, options: [:]), side: 512)
-        let found = seen.small.flatMap { Self.hairless(photo, $0, seen.faces.map { Wearer($0.points, $0.light) }) }
+        let found = seen.small.flatMap { small in
+            Self.hairless(photo, small, seen.faces.map { Wearer($0.points, $0.light) }) { HairModel.chance(of: photo, width: small.width, height: small.height) }
+        }
         self.photo = photo
         faces = seen.faces.sorted { $0.points.size < $1.points.size }
         bare = found?.bare ?? photo
@@ -46,14 +48,17 @@ struct Kigurumi {
                                         options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.93])
     }
 
-    /// One video frame with the masks on. The follower knows the faces of the frames before, which keeps the masks steady.
-    static func live(_ frame: CVPixelBuffer, _ follower: inout Follower, in mask: Mask, size: Double) -> CIImage {
+    /// One video frame with the masks on. The follower knows the faces of the frames before, which keeps the masks steady,
+    /// and the watch knows where the hair is.
+    static func live(_ frame: CVPixelBuffer, _ follower: inout Follower, _ watch: HairWatch, in mask: Mask, size: Double) -> CIImage {
         let picture = CIImage(cvPixelBuffer: frame)
         let seen = try? look(at: picture, VNImageRequestHandler(cvPixelBuffer: frame, options: [:]), side: 256)
         follower.see(seen?.faces ?? [])
         // a face missed for a moment keeps its mask on, so its hair stays out as well
         let small = seen?.small ?? (follower.wearers.contains(where: \.isWorn) ? thumbnail(of: picture, side: 256) : nil)
-        let found = small.flatMap { hairless(picture, $0, follower.wearers, before: follower.hair) }
+        let found = small.flatMap { small in
+            hairless(picture, small, follower.wearers, before: follower.hair) { watch.chance(of: picture, width: small.width, height: small.height) }
+        }
         follower.hair = found?.cover ?? []
         return dress(found?.bare ?? picture, &follower.wearers, in: mask, size: size)
     }
@@ -76,9 +81,9 @@ struct Kigurumi {
     // MARK: - Hair
 
     /// Paints out the own hair of everyone who wears a mask, with what is next to it.
-    private static func hairless(_ picture: CIImage, _ small: Thumbnail, _ wearers: [Wearer], before: [UInt8] = []) -> (bare: CIImage, hair: CIImage, cover: [UInt8])? {
+    private static func hairless(_ picture: CIImage, _ small: Thumbnail, _ wearers: [Wearer], before: [UInt8] = [], model: () -> [UInt8]?) -> (bare: CIImage, hair: CIImage, cover: [UInt8])? {
         let heads = wearers.filter(\.isWorn).map { small.cells($0.points) }
-        guard !heads.isEmpty, let chance = HairModel.chance(of: picture, width: small.width, height: small.height),
+        guard !heads.isEmpty, let chance = model(),
               let patch = HairPatch(rgba: small.rgba, chance: chance, width: small.width, height: small.height, faces: heads, before: before) else { return nil }
         func image(_ bytes: [UInt8], _ each: Int, _ space: CGColorSpace, _ alpha: CGImageAlphaInfo) -> CGImage? {
             CGDataProvider(data: Data(bytes) as CFData).flatMap {

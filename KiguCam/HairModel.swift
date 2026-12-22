@@ -20,6 +20,9 @@ enum HairModel {
         return try? MLModel(contentsOf: MLModel.compileModel(at: package), configuration: how)
     }()
 
+    /// Loading takes a moment the first time. Asked for early, it does not hold up the first camera frames.
+    static func getReady() { _ = model }
+
     /// 0...255 for every cell of a grid laid over the picture, top row first. Nil when the model cannot run.
     static func chance(of picture: CIImage, width: Int, height: Int) -> [UInt8]? {
         guard let model, width > 0, height > 0, !picture.extent.isEmpty, !picture.extent.isInfinite else { return nil }
@@ -47,5 +50,33 @@ enum HairModel {
             for x in 0..<width { chance[y * width + x] = bytes[line + (2 * x + 1) * w / (2 * width)] }
         }
         return chance
+    }
+}
+
+/// Video: the model answers in its own time on its own queue, and every frame takes its latest answer.
+/// Waiting for it in every frame would halve the frames a second; a slightly old answer only lets the painted-out
+/// area trail a fast move by a frame or two, and that area has a margin.
+final class HairWatch {
+    private let queue = DispatchQueue(label: "hair", qos: .userInitiated)
+    private let lock = NSLock()
+    private var latest: (chance: [UInt8], width: Int, height: Int, at: UInt64)?
+    private var isBusy = false
+
+    func chance(of picture: CIImage, width: Int, height: Int) -> [UInt8]? {
+        lock.lock()
+        defer { lock.unlock() }
+        if !isBusy {
+            isBusy = true
+            queue.async { [self] in
+                let chance = HairModel.chance(of: picture, width: width, height: height)
+                lock.lock()
+                latest = chance.map { ($0, width, height, DispatchTime.now().uptimeNanoseconds) }
+                isBusy = false
+                lock.unlock()
+            }
+        }
+        // an answer from before the camera was turned, or from a moment when nobody was there, is no answer
+        guard let latest, latest.width == width, latest.height == height, DispatchTime.now().uptimeNanoseconds - latest.at < 1_000_000_000 else { return nil }
+        return latest.chance
     }
 }

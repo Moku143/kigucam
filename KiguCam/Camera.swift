@@ -28,6 +28,7 @@ final class Camera: NSObject {
     @ObservationIgnored private let queue = DispatchQueue(label: "camera")       // everything on the session happens here
     @ObservationIgnored private let video = DispatchQueue(label: "camera.video") // every video frame, and what the next two lines hold
     @ObservationIgnored private var follower = Follower()
+    @ObservationIgnored private let hair = HairWatch()
     @ObservationIgnored private var spent = (time: 0.0, frames: 0)
     @ObservationIgnored private var look = (mask: Mask.all[0], size: Mask.usualSize)
     @ObservationIgnored private var rotation: AVCaptureDevice.RotationCoordinator?
@@ -38,6 +39,7 @@ final class Camera: NSObject {
         #if DEBUG
         if Self.testFrame != nil { state = .running; return }
         #endif
+        DispatchQueue.global(qos: .userInitiated).async { HairModel.getReady() }
         guard await AVCaptureDevice.requestAccess(for: .video) else { state = .denied; return }
         state = await connect(position) ? .running : .unavailable
     }
@@ -124,7 +126,7 @@ final class Camera: NSObject {
     private func see(_ frame: CVPixelBuffer) {
         autoreleasepool {                                                         // or the pictures of many frames pile up in memory
             let start = DispatchTime.now().uptimeNanoseconds
-            let worn = Kigurumi.live(frame, &follower, in: look.mask, size: look.size)
+            let worn = Kigurumi.live(frame, &follower, hair, in: look.mask, size: look.size)
             let fit = min(1, 1080 / worn.extent.width)                            // the screen shows no more than this
             let area = CGRect(x: 0, y: 0, width: (worn.extent.width * fit).rounded(.down), height: (worn.extent.height * fit).rounded(.down))
             guard let shown = Kigurumi.context.createCGImage(worn.transformed(by: CGAffineTransform(scaleX: fit, y: fit)), from: area) else { return }

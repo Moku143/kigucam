@@ -49,13 +49,14 @@ for (name, people) in known.sorted(by: { $0.key < $1.key }) {
     guard let picture = CIImage(data: upright) else { fatalError(name) }
     let fit = 1080 / picture.extent.width
     var follower = Follower(), last = picture, spent = 0.0
+    let watch = HairWatch()
     for step in 0..<10 {
         var made: CVPixelBuffer?
         guard CVPixelBufferCreate(nil, 1080, Int(picture.extent.height * fit), kCVPixelFormatType_32BGRA,
                                   [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary, &made) == kCVReturnSuccess, let frame = made else { fatalError("no frame") }
         Kigurumi.context.render(picture.transformed(by: CGAffineTransform(scaleX: fit, y: fit).concatenating(CGAffineTransform(translationX: CGFloat(4 * step), y: 0))), to: frame)
         let start = Date()
-        last = Kigurumi.live(frame, &follower, in: Mask.all[0], size: Mask.usualSize)
+        last = Kigurumi.live(frame, &follower, watch, in: Mask.all[0], size: Mask.usualSize)
         _ = Kigurumi.context.createCGImage(last, from: last.extent)
         if step > 0 { spent += Date().timeIntervalSince(start) }
     }
