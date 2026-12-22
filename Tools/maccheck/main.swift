@@ -103,6 +103,30 @@ if let chance = HairModel.chance(of: CIImage(data: long)!, width: 128, height: 1
 } else {
     complain("hair: the model did not run")
 }
+// The second look, at the head from near, must add to the first and not see hair elsewhere. (The hair in this photo is black.)
+if let picture = CIImage(data: long), let person = known["long"]?.first {
+    let (w, h) = (96, Int((96 * picture.extent.height / picture.extent.width).rounded()))
+    let at = person.map { CGPoint(x: $0[0] * 96 / Double(picture.extent.width), y: $0[1] * 96 / Double(picture.extent.width)) }
+    if let far = HairModel.chance(of: picture, width: w, height: h),
+       let both = HairModel.chance(of: picture, width: w, height: h, near: [FacePoints(leftEye: at[0], rightEye: at[1], nose: at[2], mouth: at[3], chin: at[4])]) {
+        let photo = cells(picture)
+        var (first, second, added, dark) = (0, 0, 0, 0)
+        for y in 0..<h {
+            for x in 0..<w {
+                let i = y * w + x, j = (y * 128 / h * 128 + x * 128 / w) * 4
+                first += far[i] > 127 ? 1 : 0
+                second += both[i] > 127 ? 1 : 0
+                guard both[i] > 127, far[i] <= 127 else { continue }
+                added += 1
+                dark += Int(photo[j]) + Int(photo[j + 1]) + Int(photo[j + 2]) < 180 ? 1 : 0
+            }
+        }
+        print("hair model, second look from near: \(first) cells of hair after the first look, \(second) after both; \(dark) of the \(added) added ones are dark in the photo")
+        if second > 2 * first || (added * 5 > first && dark * 3 < added) { complain("hair: the second look sees hair where there is none") }
+    } else {
+        complain("hair: no second look")
+    }
+}
 // The head is painted out with real picture from elsewhere, moved there by a small Core Image kernel (Tools/remap).
 print("moving the picture:", Kigurumi.remap.map { $0.isMetal ? "the Metal kernel" : "the kernel in the old language (the Metal one did not load)" } ?? "no kernel")
 if Kigurumi.remap == nil { complain("hair: no kernel to move the picture with, so what is painted over a head will be blurred") }
