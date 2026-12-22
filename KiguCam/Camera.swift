@@ -119,11 +119,13 @@ final class Camera: NSObject {
 
     /// Finds the faces in one video frame, puts the masks on, and shows it.
     private func see(_ frame: CVPixelBuffer) {
-        let worn = Kigurumi.live(frame, &follower, in: look.mask, size: look.size)
-        let fit = min(1, 1080 / worn.extent.width)                                // the screen shows no more than this
-        let area = CGRect(x: 0, y: 0, width: (worn.extent.width * fit).rounded(.down), height: (worn.extent.height * fit).rounded(.down))
-        guard let shown = Kigurumi.context.createCGImage(worn.transformed(by: CGAffineTransform(scaleX: fit, y: fit)), from: area) else { return }
-        DispatchQueue.main.async { [picture] in picture.contents = shown }
+        autoreleasepool {                                                         // or the pictures of many frames pile up in memory
+            let worn = Kigurumi.live(frame, &follower, in: look.mask, size: look.size)
+            let fit = min(1, 1080 / worn.extent.width)                            // the screen shows no more than this
+            let area = CGRect(x: 0, y: 0, width: (worn.extent.width * fit).rounded(.down), height: (worn.extent.height * fit).rounded(.down))
+            guard let shown = Kigurumi.context.createCGImage(worn.transformed(by: CGAffineTransform(scaleX: fit, y: fit)), from: area) else { return }
+            DispatchQueue.main.async { [picture] in picture.contents = shown }
+        }
     }
 
     #if DEBUG
