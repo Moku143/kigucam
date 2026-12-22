@@ -53,30 +53,35 @@ enum HairModel {
     }
 }
 
-/// Video: the model answers in its own time on its own queue, and every frame takes its latest answer.
-/// Waiting for it in every frame would halve the frames a second; a slightly old answer only lets the painted-out
-/// area trail a fast move by a frame or two, and that area has a margin.
+/// Video: what to paint over the wearers' heads is worked out in its own time on its own queue, and every frame takes
+/// the latest answer. Waiting for it in every frame would leave a few frames a second; an answer a few frames old is
+/// moved along with the head, and the painted area has a margin.
 final class HairWatch {
     private let queue = DispatchQueue(label: "hair", qos: .userInitiated)
     private let lock = NSLock()
-    private var latest: (chance: [UInt8], width: Int, height: Int, at: UInt64)?
+    private var latest: (patch: HairPatch, at: UInt64)?
     private var isBusy = false
 
-    func chance(of picture: CIImage, width: Int, height: Int) -> [UInt8]? {
+    /// - rgba: a small copy of the picture, 4 bytes a cell
+    /// - faces: the faces that wear a mask, in cells of the copy
+    func patch(of picture: CIImage, rgba: [UInt8], width: Int, height: Int, faces: [FacePoints]) -> HairPatch? {
         lock.lock()
         defer { lock.unlock() }
         if !isBusy {
             isBusy = true
+            let before = latest?.patch
             queue.async { [self] in
-                let chance = HairModel.chance(of: picture, width: width, height: height)
+                let made = HairModel.chance(of: picture, width: width, height: height).flatMap {
+                    HairPatch(rgba: rgba, chance: $0, width: width, height: height, faces: faces, before: before)
+                }
                 lock.lock()
-                latest = chance.map { ($0, width, height, DispatchTime.now().uptimeNanoseconds) }
+                latest = made.map { ($0, DispatchTime.now().uptimeNanoseconds) }
                 isBusy = false
                 lock.unlock()
             }
         }
         // an answer from before the camera was turned, or from a moment when nobody was there, is no answer
-        guard let latest, latest.width == width, latest.height == height, DispatchTime.now().uptimeNanoseconds - latest.at < 1_000_000_000 else { return nil }
-        return latest.chance
+        guard let latest, latest.patch.width == width, latest.patch.height == height, DispatchTime.now().uptimeNanoseconds - latest.at < 1_000_000_000 else { return nil }
+        return latest.patch
     }
 }

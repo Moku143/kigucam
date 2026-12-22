@@ -1,6 +1,7 @@
 // Runs the app's own face code on a Mac, where Vision works as on an iPhone, and compares its five points
 // with where they really are on the test photos (KiguCamTests/Photos/points.json, from another engine).
-// Then it plays each photo as video, through the code the viewfinder uses, and checks that long hair gets painted out.
+// Then it plays each photo as video, through the code the viewfinder uses, and checks that the wearer's own head,
+// long hair and all, gets painted out with real picture: moved from elsewhere, not blurred.
 //   swiftc -O -swift-version 5 -o maccheck Tools/maccheck/main.swift KiguCam/{Kigurumi,Mask,MaskFit,Light,Follow,Hair,HairModel}.swift && ./maccheck out
 import CoreImage
 import CoreVideo
@@ -102,9 +103,38 @@ if let chance = HairModel.chance(of: CIImage(data: long)!, width: 128, height: 1
 } else {
     complain("hair: the model did not run")
 }
-// The hair is painted out with the real picture beside it, moved there by a small Core Image kernel (Tools/remap).
-print("moving the picture sideways:", Kigurumi.remap.map { $0.isMetal ? "the Metal kernel" : "the kernel in the old language (the Metal one did not load)" } ?? "no kernel")
-if Kigurumi.remap == nil { complain("hair: no kernel to move the picture with, so what is painted over hair will be blurred") }
+// The head is painted out with real picture from elsewhere, moved there by a small Core Image kernel (Tools/remap).
+print("moving the picture:", Kigurumi.remap.map { $0.isMetal ? "the Metal kernel" : "the kernel in the old language (the Metal one did not load)" } ?? "no kernel")
+if Kigurumi.remap == nil { complain("hair: no kernel to move the picture with, so what is painted over a head will be blurred") }
+// Does it move it the right way, and is what gets added for brightness added? On a picture made for it: four
+// quarters, red and green above blue and white, under 32 x 32 cells of 8 points.
+do {
+    let side = 256.0, fit = CGAffineTransform(scaleX: 8, y: 8), whole = CGRect(x: 0, y: 0, width: side, height: side)
+    func quarter(_ x: Double, _ y: Double, _ colour: CIColor) -> CIImage { CIImage(color: colour).cropped(to: CGRect(x: x, y: y, width: side / 2, height: side / 2)) }
+    // (Core Image counts upwards: the top row is the one at y = 128)
+    func colour(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> CIColor { CIColor(red: r, green: g, blue: b) }
+    let quarters = quarter(0, 128, colour(1, 0, 0)).composited(over: quarter(128, 128, colour(0, 1, 0))).composited(over: quarter(0, 0, colour(0, 0, 1))).composited(over: quarter(128, 0, colour(1, 1, 1)))
+    /// The corners: top left, top right, bottom left, bottom right.
+    func seen(_ picture: CIImage?) -> [[Int]] {
+        guard let picture else { return [] }
+        let small = cells(picture.cropped(to: whole), side: 4)
+        return [0, 3, 12, 15].map { i in (0..<3).map { Int(small[i * 4 + $0]) } }
+    }
+    func near(_ a: [[Int]], _ b: [[Int]]) -> Bool { a.count == b.count && zip(a, b).allSatisfy { zip($0, $1).allSatisfy { abs($0 - $1) < 12 } } }
+    let (red, green, blue, white) = ([255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255])
+    if !near(seen(quarters), [red, green, blue, white]) { complain("the picture for testing is not what it should be: \(seen(quarters))") }
+    // every cell takes its picture from 16 cells to the right: the right half shows on the left as well
+    let across = Kigurumi.copied(quarters, from: [SIMD2<Float>](repeating: SIMD2(16, 0), count: 32 * 32), 32, fit, scale: 0.125)
+    if !near(seen(across), [green, green, white, white]) { complain("moving the picture: from the right gives \(seen(across))") }
+    // and from 16 cells further down: the lower half shows on top as well
+    let down = Kigurumi.copied(quarters, from: [SIMD2<Float>](repeating: SIMD2(0, 16), count: 32 * 32), 32, fit, scale: 0.125)
+    if !near(seen(down), [blue, white, blue, white]) { complain("moving the picture: from below gives \(seen(down))") }
+    // Levelling: 0.1 of full light added to red and taken from blue. Grey of 128 is 0.214 of full light; 0.314 is 152 and 0.114 is 95.
+    let grey = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: whole)
+    let level = seen(Kigurumi.levelled(grey, by: [SIMD3<Float>](repeating: SIMD3(0.1, 0, -0.1), count: 32 * 32), 32, fit))
+    if !near(level, [[Int]](repeating: [152, 128, 95], count: 4)) { complain("levelling: grey with red added and blue taken comes out as \(level)") }
+    print("moving and levelling on the picture for testing: from the right \(seen(across).first ?? []), from below \(seen(down).first ?? []), levelled \(level.first ?? [])")
+}
 /// How much each cell differs from the next one to the right and below, on average over the cells asked for.
 func detail(_ rgba: [UInt8], side: Int, where isIn: (Int, Int) -> Bool) -> Double {
     func light(_ x: Int, _ y: Int) -> Int { (0..<3).reduce(0) { $0 + Int(rgba[(y * side + x) * 4 + $1]) } }
@@ -119,7 +149,7 @@ func detail(_ rgba: [UInt8], side: Int, where isIn: (Int, Int) -> Bool) -> Doubl
 }
 for name in ["long", "long-turned"] {
     guard let kigurumi = try Kigurumi(photoData: Data(contentsOf: photos.appendingPathComponent("\(name).jpg"))) else { fatalError(name) }
-    guard kigurumi.hair != nil else { complain("\(name): no hair found"); continue }
+    guard kigurumi.hair != nil else { complain("\(name): nothing painted out"); continue }
     try kigurumi.hairMarked()?.write(to: out.appendingPathComponent("mac-\(name)-hair.jpg"))
     try Kigurumi.context.jpegRepresentation(of: kigurumi.bare, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)?.write(to: out.appendingPathComponent("mac-\(name)-bare.jpg"))
     guard name == "long" else { continue }
