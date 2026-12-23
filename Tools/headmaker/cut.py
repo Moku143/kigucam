@@ -17,7 +17,8 @@ F, UV = d['F'], d['UV']
 img = np.asarray(Image.open(f'{HERE}/{name}_tex.png').convert('RGB'), np.float32) / 255
 TH, TW = img.shape[:2]
 vc = img[np.clip(((1 - UV[:, 1]) * (TH - 1)).round().astype(int), 0, TH - 1), np.clip((UV[:, 0] * (TW - 1)).round().astype(int), 0, TW - 1)]
-skin = (vc[:, 0] > .72) & (vc[:, 1] > .58) & (vc[:, 2] > .46) & (vc[:, 0] - vc[:, 2] < .42)
+import tones
+skin = tones.skin_of(vc)
 K, X0, Y0 = 16, -20, 20
 # how far forward the surface is at every spot, seen face-on without perspective
 import maskmaker as mm
@@ -55,8 +56,8 @@ post = np.hypot(V[:, 0], V[:, 2] + E('NECKZ', 4.5)) < E('NECKR', 6.8)
 t = np.clip((-1.0 - V[:, 2]) / 2.5, 0, 1); t = t * t * (3 - 2 * t)
 neck = post & (V[:, 1] < E('NECKTOP', -7.4) + E('NECKRISE', 2.2) * t) & (V[:, 2] < E('NECKFRONT', 1.6))
 # the collar where neck and plate meet: whatever skin is left below the chin
-lum = vc @ [.3, .59, .11]
-hairy = (vc[:, 0] > vc[:, 1]) & (vc[:, 0] - vc[:, 2] > .10) & (lum < .72) & ~skin
+lum = vc @ np.array([.3, .59, .11], np.float32)
+hairy = tones.hair_of(vc)
 neck |= (skin | (~hairy & (lum > .45))) & (V[:, 1] < -10.6) & (np.abs(V[:, 0]) < 13) & (V[:, 2] > -10) & (V[:, 2] < 3.5)
 gone_v = on_plate | neck
 gone = gone_v[F].sum(1) >= 2

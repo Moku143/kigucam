@@ -63,16 +63,34 @@ struct HairPatch: Equatable {
             guard x0 < x1, y0 < y1 else { continue }
             let (xs, ys) = (x0..<x1, y0..<y1)
 
-            // Sure hair, and from there through everything the model half believes in.
+            // The throat stays as it is, whatever the model makes of it: the mask stands on it, and it shows under every
+            // mask. The shadow under a chin and a dark collar are half believed to be hair, and a neck with bites out
+            // of it, filled with pieces of jacket, is far worse than a strand of hair left lying on it. From the chin
+            // down, as wide as a neck, by where it is and not by its colour.
+            let neck = (Double(face.chin.x) + cx) / 2
+            func isThroat(_ i: Int) -> Bool {
+                let (dx, dy) = (abs(Double(i % width) - neck), Double(i / width) - Double(face.chin.y))
+                return dy > -0.1 * s && dy < 1.5 * s && dx < 0.42 * s
+            }
+            // Only hair goes, never the room behind it. A cell is hair where the model itself says so: more likely hair
+            // than not. What it only half believes is a shadow, a collar or a dark coat on a hanger as often as it is
+            // hair, and a room with pieces painted out of it is far worse than a strand left over (the mask's own hair
+            // hides most of those). Out to the sides of the head, where hair seldom is, the model has to be sure.
+            func isNear(_ i: Int) -> Bool {
+                let (dx, dy) = (abs(Double(i % width) - cx) / s, (Double(i / width) - cy) / s)
+                return dx < (dy < 1 ? 1.05 : 1.45)
+            }
+            func isBelieved(_ i: Int) -> Bool { chance[i] >= (isNear(i) ? 128 : 153) && !isThroat(i) }
+            // Sure hair on and round the head, and from there through everything the model calls hair.
             var mine = [Bool](repeating: false, count: count)
             var sure: [Int] = []
-            for y in ys { for x in xs where chance[y * width + x] >= 153 { sure.append(y * width + x) } }
+            for y in ys { for x in xs where chance[y * width + x] >= 153 && isNear(y * width + x) && !isThroat(y * width + x) { sure.append(y * width + x) } }
             if sure.count < max(4, Int(0.05 * s * s)) { sure = [] }             // a few stray cells are no hair
             sure.forEach { mine[$0] = true }
-            var hair = sure + Self.spread(&mine, from: sure, steps: .max, xs, ys, width) { chance[$0] >= 20 }
+            var hair = sure + Self.spread(&mine, from: sure, steps: .max, xs, ys, width, where: isBelieved)
 
-            // The model loses long strands towards their ends. They have the colour of the hair it is sure of,
-            // so from the hair found, a short way on through cells of that colour that are not skin.
+            // (Strand ends the model has lost were once followed on by their colour. A dark wall, a shelf or a picture
+            // frame beside dark hair has that colour too, so that is gone: the room stays, and a strand end may.)
             var skin = SIMD3<Float>(repeating: 0), cheeks: Float = 0
             for eye in [face.leftEye, face.rightEye] {
                 let (x, y) = (Int((eye.x + face.mouth.x) / 2), Int((eye.y + face.mouth.y) / 2))
@@ -85,25 +103,9 @@ struct HairPatch: Equatable {
                 let d = (c - skin) / SIMD3(40, 10, 10)
                 return cheeks == 0 ? .infinity : (d * d).sum()
             }
-            func isInFace(_ i: Int) -> Bool {
-                let (dx, dy) = ((Double(i % width) - cx) / (0.7 * s), (Double(i / width) - cy - 0.2 * s) / (0.9 * s))
-                return dx * dx + dy * dy < 1
-            }
-            if !sure.isEmpty {
-                let like = Likeness(sure.map(colour))
-                let more = Self.spread(&mine, from: hair, steps: max(2, Int((0.2 * s).rounded())), xs, ys, width) {
-                    // not where the model is sure there is no hair, and not into the face (dark eyes and brows are not hair)
-                    guard chance[$0] >= 3, !isInFace($0) else { return false }
-                    let c = colour($0), gap = like.gap(c)
-                    return gap < 10 && gap < skinGap(c)
-                }
-                // Hair and clothes of one colour: rather leave strands than take the clothes along.
-                if more.count > hair.count * 8 / 10 { more.forEach { mine[$0] = false } } else { hair += more }
-            }
 
-            // The neck stays: the mask stands on it. From the mouth down and as wide as a neck, by where it is and not
-            // by its colour (a wall or a jumper can have the colour of skin).
-            let neck = (Double(face.chin.x) + cx) / 2
+            // The head that goes (below) leaves the chin and the neck: from the mouth down and a little wider than a
+            // neck, by where it is and not by its colour (a wall or a jumper can have the colour of skin).
             func isNeck(_ i: Int) -> Bool {
                 let (dx, dy) = (abs(Double(i % width) - neck), Double(i / width) - Double(face.chin.y))
                 return dy > -0.5 * s && dy < 0.9 * s && dx < (dy < 0 ? 0.5 : 0.65) * s
@@ -112,7 +114,7 @@ struct HairPatch: Equatable {
             // ends at a clear line, and a margin would cut a jagged strip off the neck.
             hair.forEach { isHair[$0] = true }
             hair += Self.spread(&mine, from: hair, steps: max(2, Int((0.07 * s).rounded())), 0..<width, 0..<height, width) {
-                !(isNeck($0) && skinGap(colour($0)) < 2.5)
+                !isThroat($0) && !(isNeck($0) && skinGap(colour($0)) < 2.5)
             }
             // The head itself goes as well, or a mask smaller than the head would leave ears and a forehead showing
             // round it: the skull, and what has the colour of skin close round it (an ear, seen from the side).
@@ -193,37 +195,6 @@ struct HairPatch: Equatable {
         tint = Self.faded(rgba, from, hole: hole, skin: isSkin, width, height, reach: max(1, Int((0.15 * largest).rounded())))
     }
 
-    /// How far a colour is from a set of colours, counted in how widely the set itself is spread (0 = its middle).
-    private struct Likeness {
-        var middle = SIMD3<Float>(repeating: 0)
-        var turn = (SIMD3<Float>(1, 0, 0), SIMD3<Float>(0, 1, 0), SIMD3<Float>(0, 0, 1))      // the inverse of the spread, row by row
-
-        init(_ colours: [SIMD3<Float>]) {
-            let n = Float(max(colours.count, 1))
-            middle = colours.reduce(SIMD3<Float>(repeating: 0), +) / n
-            // a little slack, or hair of one flat colour would accept nothing but itself
-            var s: [[Double]] = [[64, 0, 0], [0, 16, 0], [0, 0, 16]]
-            for c in colours {
-                let v = c - middle
-                for j in 0..<3 { for k in 0..<3 { s[j][k] += Double(v[j] * v[k] / n) } }
-            }
-            func minor(_ a: Int, _ b: Int, _ c: Int, _ e: Int) -> Double { s[a][c] * s[b][e] - s[a][e] * s[b][c] }
-            let d = s[0][0] * minor(1, 2, 1, 2) - s[0][1] * minor(1, 2, 0, 2) + s[0][2] * minor(1, 2, 0, 1)
-            guard d > 1e-9 else { return }
-            func row(_ j: Int) -> SIMD3<Float> {
-                SIMD3(Float(minor(1, 2, (j + 1) % 3, (j + 2) % 3) / d), Float(minor(2, 0, (j + 1) % 3, (j + 2) % 3) / d), Float(minor(0, 1, (j + 1) % 3, (j + 2) % 3) / d))
-            }
-            turn = (row(0), row(1), row(2))
-        }
-
-        func gap(_ c: SIMD3<Float>) -> Float {
-            let v = c - middle
-            return (v * SIMD3((turn.0 * v).sum(), (turn.1 * v).sum(), (turn.2 * v).sum())).sum()
-        }
-    }
-
-    /// Takes the cells next to `front` that `may` be taken, then the ones next to those, at most `steps` times
-    /// and only inside xs and ys. Returns the cells it took.
     private static func spread(_ taken: inout [Bool], from front: [Int], steps: Int, _ xs: Range<Int>, _ ys: Range<Int>, _ width: Int, where may: (Int) -> Bool) -> [Int] {
         let around = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)]
         var (edge, all, step) = (front, [Int](), 0)

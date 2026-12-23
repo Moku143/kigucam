@@ -23,13 +23,14 @@ TH, TW = tex8.shape[:2]
 U = np.column_stack([UV[:, 0] * (TW - 1), (1 - UV[:, 1]) * (TH - 1)])
 D8 = np.asarray(Image.open(drawing).convert('RGB'))
 DH, DW = D8.shape[:2]
-skin_of = lambda f: (f[..., 0] > .72) & (f[..., 1] > .58) & (f[..., 2] > .46) & (f[..., 0] - f[..., 2] < .42) & ~(f.min(-1) > .955)
+from tones import skin_of, iris_of
+import tones
 
 
 def marks(im):
     """eye centres (left, right as seen) and the chin line of a face-on picture"""
-    f = im.astype(np.float32) / 255; r, g, b = f[..., 0], f[..., 1], f[..., 2]
-    iris = ((b > g + .12) & (r > g + .02) & (b > .3)).astype(np.uint8)
+    f = im.astype(np.float32) / 255
+    iris = iris_of(f).astype(np.uint8)
     n, lab, st, cen = cv2.connectedComponentsWithStats(iris, 8)
     two = sorted(tuple(cen[i]) for i in np.argsort(-st[1:, cv2.CC_STAT_AREA])[:2] + 1)
     cx = (two[0][0] + two[1][0]) / 2; ey = (two[0][1] + two[1][1]) / 2
@@ -79,7 +80,7 @@ def face_on(kx, ky, cx, cy):
 
 # the head's own eyes: the two clumps of violet on its surface (it already stands with the eye line at 0 and the chin at -10)
 vc = tex8[np.clip(U[:, 1].round().astype(int), 0, TH - 1), np.clip(U[:, 0].round().astype(int), 0, TW - 1)].astype(np.float32) / 255
-ir = (vc[:, 2] > vc[:, 1] + .12) & (vc[:, 0] > vc[:, 1] + .02) & (vc[:, 2] > .3) & (V[:, 2] > 2)
+ir = iris_of(vc) & (V[:, 2] > 2)
 half = (np.median(V[ir & (V[:, 0] > 0), 0]) - np.median(V[ir & (V[:, 0] < 0), 0])) / 2
 kx, ky = (dr[0] - dl[0]) / (2 * half), (dchin - (dl[1] + dr[1]) / 2) / 10.0
 cx, cy = (dl[0] + dr[0]) / 2, (dl[1] + dr[1]) / 2
@@ -103,8 +104,7 @@ lab = lambda im: cv2.cvtColor(im, cv2.COLOR_RGB2LAB).astype(np.float32)
 
 
 def hair_of(im):
-    f = im.astype(np.float32) / 255; r, g, b = f[..., 0], f[..., 1], f[..., 2]
-    return (r > g) & (g >= b - .02) & (r - b > .10) & (f @ np.array([.3, .59, .11], np.float32) < .72) & ~skin_of(f)
+    return tones.hair_of(im.astype(np.float32) / 255)
 
 
 def spread(im, m):

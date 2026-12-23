@@ -12,15 +12,16 @@ final class HairTests: XCTestCase {
     }
 
     /// A head with black hair round it and two strands hanging down to row 85, over a shirt.
-    /// The model is sure of the hair down to row `sure`, half believes in it down to row `half`, and has all but lost the rest.
+    /// The model is sure of the hair down to row `sure`, half believes in it down to row `half`, and has all but lost the rest
+    /// (as it comes, it is sure of all of it).
     /// With `dx`, everybody stands that many cells further to the right. `striped`: a wall with a stripe every 6 rows.
-    private func scene(shirt: [UInt8], from top: Int = 92, sure: Int = 72, half: Int = 82, shirtChance: UInt8 = 0, dx: Int = 0, strands: Bool = true, striped: Bool = false) -> (rgba: [UInt8], chance: [UInt8], isHair: [Bool]) {
+    private func scene(shirt: [UInt8], from top: Int = 92, sure: Int = 86, half: Int = 86, shirtChance: UInt8 = 0, dx: Int = 0, strands: Bool = true, striped: Bool = false) -> (rgba: [UInt8], chance: [UInt8], isHair: [Bool]) {
         var rgba = [UInt8](), chance = [UInt8](), isHair = [Bool]()
         for y in 0..<height {
             for column in 0..<width {
                 let x = column - dx
                 func inside(_ cx: Double, _ cy: Double, _ rx: Double, _ ry: Double) -> Bool { pow((Double(x) - cx) / rx, 2) + pow((Double(y) - cy) / ry, 2) < 1 }
-                let isFace = inside(48, 48, 13, 17), isNeck = (43...53).contains(x) && (62..<top).contains(y)
+                let isFace = inside(48, 48, 13, 17), isNeck = (40...56).contains(x) && (62..<top).contains(y)
                 let hair = !isFace && !isNeck && (inside(48, 44, 20, 24) || strands && ((28...38).contains(x) || (58...68).contains(x)) && (44...85).contains(y))
                 rgba += (hair ? black : isFace || isNeck ? skin : y >= top ? shirt : wall(y, striped)) + [255]
                 chance.append(hair ? (y < sure ? 230 : y < half ? 60 : 5) : y >= top ? shirtChance : 0)
@@ -51,17 +52,47 @@ final class HairTests: XCTestCase {
         XCTAssertEqual(patch.anchor, SIMD2(48, 44))
     }
 
-    /// A black shirt right under black hair. Where the model is sure there is no hair, nothing is taken; where it is
-    /// not, a strip of the shirt goes along, but no more than a strip.
-    func testClothesOfTheHairsColourAreNotTakenAlong() throws {
-        let (rgba, sure, _) = scene(shirt: black, from: 86, sure: 75, half: 86)
-        let exact = try XCTUnwrap(HairPatch(rgba: rgba, chance: sure, width: width, height: height, faces: [face]))
-        for (x, y) in [(33, 92), (48, 110), (10, 120)] { XCTAssertEqual(exact.cover[y * width + x], 0, "\(x), \(y)") }
+    /// Only hair goes, never what is behind or beside it. What the model itself calls hair is hair. Strand ends it
+    /// only half believes in stay where they are: half a belief is a shadow or a dark coat as often as it is hair.
+    func testHalfBelievedHairIsLeftAlone() throws {
+        let (rgba, chance, _) = scene(shirt: blue, sure: 72, half: 82)
+        let patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face]))
+        for y in [60, 70] { XCTAssertEqual(patch.cover[y * width + 33], 255, "row \(y)") }
+        for y in [78, 84] { XCTAssertEqual(patch.cover[y * width + 33], 0, "row \(y)") }
+        for (x, y) in [(2, 2), (90, 60), (48, 75), (10, 120)] { XCTAssertEqual(patch.cover[y * width + x], 0, "\(x), \(y)") }
+    }
 
-        let unsure = scene(shirt: black, from: 86, sure: 75, half: 86, shirtChance: 6).chance
-        let patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: unsure, width: width, height: height, faces: [face]))
-        XCTAssertEqual(patch.cover[88 * width + 33], 255)
-        for (x, y) in [(33, 100), (48, 110), (10, 120), (86, 100)] { XCTAssertEqual(patch.cover[y * width + x], 0, "\(x), \(y)") }
+    /// A black shirt right under black hair stays, whether the model is sure there is no hair on it or half believes
+    /// there is: having the hair's colour makes nothing hair.
+    func testClothesOfTheHairsColourAreNotTakenAlong() throws {
+        for shirtChance: UInt8 in [0, 60] {
+            let (rgba, chance, _) = scene(shirt: black, from: 86, shirtChance: shirtChance)
+            let patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face]))
+            XCTAssertEqual(patch.cover[84 * width + 33], 255)                            // the strand itself
+            for (x, y) in [(33, 92), (48, 110), (10, 120), (86, 100)] { XCTAssertEqual(patch.cover[y * width + x], 0, "\(x), \(y), shirt believed \(shirtChance)") }
+        }
+    }
+
+    /// The throat is left as it is whatever the model makes of it, and half a belief is not enough anywhere:
+    /// a dark collar round the neck and a dark coat on a hanger behind the head both stay.
+    func testTheThroatAndACoatBesideTheHeadAreLeftAlone() throws {
+        var (rgba, chance, _) = scene(shirt: blue)
+        func paint(_ xs: ClosedRange<Int>, _ ys: Range<Int>, believed: UInt8) {
+            for y in ys {
+                for x in xs {
+                    let i = y * width + x
+                    rgba.replaceSubrange(i * 4..<i * 4 + 3, with: black)
+                    chance[i] = believed
+                }
+            }
+        }
+        paint(40...56, 70..<76, believed: 90)                       // a black collar across the neck
+        paint(69...95, 30..<70, believed: 60)                       // a black coat right beside the hair
+        let patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face]))
+        for (x, y) in [(48, 72), (43, 71), (53, 74), (48, 66), (48, 80)] { XCTAssertEqual(patch.cover[y * width + x], 0, "the throat at \(x), \(y)") }
+        for x in [40, 56] { XCTAssertLessThan(patch.cover[72 * width + x], 128, "the edge of the throat at \(x)") }      // only the soft edge of the strand beside it
+        for (x, y) in [(80, 40), (90, 60), (76, 50)] { XCTAssertEqual(patch.cover[y * width + x], 0, "the coat at \(x), \(y)") }
+        XCTAssertEqual(patch.cover[50 * width + 63], 255)           // the strand beside it goes as before
     }
 
     func testTheHoleIsFilledWithRealPictureAndNeverWithSkin() throws {

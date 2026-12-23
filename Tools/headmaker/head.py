@@ -15,6 +15,7 @@ os.makedirs(HERE, exist_ok=True)
 import numpy as np, cv2
 from PIL import Image
 import maskmaker as mm, geometry as g
+import tones
 L = mm.L
 L.raster_picture.argtypes = L.raster_mesh.argtypes
 c32 = mm.c32
@@ -31,8 +32,7 @@ tex = c32(np.where(lin > .7, .7 - .3 * np.log(1 - np.minimum((lin - .7) / .3, .9
 al = np.ones((TH, TW), np.float32)
 U = np.column_stack([UV[:, 0] * (TW - 1), (1 - UV[:, 1]) * (TH - 1)])                           # picture pixels; the file counts v from the bottom
 vc = img[np.clip(U[:, 1].round().astype(int), 0, TH - 1), np.clip(U[:, 0].round().astype(int), 0, TW - 1)]   # each point's own colour
-skin = (vc[:, 0] > .72) & (vc[:, 1] > .58) & (vc[:, 2] > .46) & (vc[:, 0] - vc[:, 2] < .42)
-iris = (vc[:, 2] > vc[:, 1] + .12) & (vc[:, 0] > vc[:, 1] + .02) & (vc[:, 2] > .3)             # violet
+skin, iris = tones.skin_of(vc), tones.iris_of(vc)
 
 fitf = f'{HERE}/{name}_fit.json'
 fit = json.load(open(fitf)) if os.path.exists(fitf) else None
@@ -49,6 +49,9 @@ def attrs(n):
 
 
 A = attrs(len(V))
+# The inside of the hair round the neck lies in the head's own shadow: behind the jaw, below it, between the locks.
+ramp = lambda v: np.clip(v, 0, 1) ** 2 * (3 - 2 * np.clip(v, 0, 1))
+A[:, :3] *= (1 - E('INNER', .62) * ramp((-.5 - V[:, 2]) / 3.5) * ramp((-7.5 - V[:, 1]) / 2.5) * ramp((13.5 - np.abs(V[:, 0])) / 3))[:, None]
 keepf = f'{HERE}/{name}_keep.npy'
 if os.path.exists(keepf) and not os.environ.get('WHOLE'):
     F = np.ascontiguousarray(F[np.load(keepf)])                 # without the wearer's own neck and chest (cut.py)
@@ -59,7 +62,20 @@ f0 = F[(F == k0).any(1)]
 FRONT = np.sign(np.median(np.cross(V[f0[:, 1]] - V[f0[:, 0]], V[f0[:, 2]] - V[f0[:, 0]])[:, 2])) * -1     # screen y runs down
 BOX = (-30, 30, 27, -42)
 CAM = mm.CAM
-NECK = g.body()
+def post():
+    """the wearer's own neck, a little slimmer than most people's. It shows through a hole that begins well below the mask's
+    chin: a real chin often sits lower than the mask's (a face seen from below, a long chin), and what the mask does not
+    hide of it would hang out under the mask. From its chin down to the hole the mask shows its own inside, in shadow."""
+    ys = np.linspace(-E('NECKHOLE', 13.5), -46, 100)
+    a = np.linspace(0, 2 * np.pi, 96, endpoint=False)
+    p = np.stack([np.broadcast_to(4.7 * np.cos(a), (len(ys), len(a))), np.repeat(ys[:, None], len(a), 1), np.broadcast_to(-5.2 + 5.1 * np.sin(a), (len(ys), len(a)))], -1)
+    i = np.arange(p.shape[0] * p.shape[1]).reshape(p.shape[:2])
+    b, c, d = np.roll(i, -1, 1)[:-1], i[1:], np.roll(i, -1, 1)[1:]
+    f = np.concatenate([np.stack([i[:-1], b, d], -1).reshape(-1, 3), np.stack([i[:-1], d, c], -1).reshape(-1, 3)])
+    return c32(p.reshape(-1, 3)), np.ascontiguousarray(f, np.int32)
+
+
+NECK = post()
 
 
 def torso():
@@ -105,11 +121,10 @@ def view(yaw, pitch, ppc, ss=3, neck=True, P=None, faces=None):
     L.raster_picture(Sx, A, fo, len(fo), tex, al, TW, TH, c32([1, 1, 1]), B)
     L.raster_picture(Sx, A_in, fi, len(fi), tex, al, TW, TH, c32([1, 1, 1]), B)
     if neck:                                                    # the wearer's own neck stays where it is and hides the hair behind it
-        p, n, fc = NECK
-        z0 = np.where(p[:, 1] > -7, p[:, 2] - 4 * (p[:, 1] + 7), p[:, 2])
-        fade = np.clip((p[:, 1] + 16.2) / 7.5, 0, 1)                # the head's shadow on the neck, gone before the shoulders
-        sh = E('NECKSHADE', .36) * fade * fade * (3 - 2 * fade) * np.clip(n[:, 2], 0, 1) ** 1.6
-        L.raster_holdout(scr(np.column_stack([p[:, :2], z0])), c32(sh), fc, len(fc), B)
+        p, fc = NECK
+        fade = np.clip((-E('NECKHOLE', 13.5) - p[:, 1]) / E('SHADELEN', 5.0), 0, 1)     # the head's shadow on the neck: deep where the neck comes out, gone a hand lower
+        sh = E('NECKSHADE', .8) * (1 - fade * fade * (3 - 2 * fade))
+        L.raster_holdout(scr(p), c32(sh), fc, len(fc), B)
         if E('TORSO', 1):
             L.raster_holdout(scr(TORSO[0]), c32(np.zeros(len(TORSO[0]))), TORSO[1], len(TORSO[1]), B)
     out = np.empty((Ht, Wd, 4), np.uint8)
@@ -125,8 +140,8 @@ def view(yaw, pitch, ppc, ss=3, neck=True, P=None, faces=None):
         fac = np.where(behind, t * t * (3 - 2 * t), 1.0).astype(np.float32)
         hit = (idb == 1).astype(np.float32)
         blk = lambda v: v.reshape(Ht, ss, Wd, ss).sum((1, 3))
-        k = blk(fac * hit) / np.maximum(blk(hit), 1)
-        out[..., 3] = (out[..., 3] * np.clip(k, 0, 1) + .5).astype(np.uint8)
+        shade = blk((idb == 2) * (rgb[..., 0] / 32768.0))        # the shadow on the neck is not hair: it stays as drawn
+        out[..., 3] = (np.clip((blk(fac * hit) + shade) / (ss * ss), 0, 1) * 255 + .5).astype(np.uint8)
     # a lock whose upper part is hidden behind the shoulders must not hang in the air: only what is joined to the head stays
     n_, lab, st, _ = cv2.connectedComponentsWithStats((out[..., 3] > 12).astype(np.uint8), 8)
     if n_ > 2:
