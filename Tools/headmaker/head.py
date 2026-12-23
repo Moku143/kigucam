@@ -122,9 +122,7 @@ def view(yaw, pitch, ppc, ss=3, neck=True, P=None, faces=None):
     L.raster_picture(Sx, A_in, fi, len(fi), tex, al, TW, TH, c32([1, 1, 1]), B)
     if neck:                                                    # the wearer's own neck stays where it is and hides the hair behind it
         p, fc = NECK
-        fade = np.clip((-E('NECKHOLE', 13.5) - p[:, 1]) / E('SHADELEN', 5.0), 0, 1)     # the head's shadow on the neck: deep where the neck comes out, gone a hand lower
-        sh = E('NECKSHADE', .8) * (1 - fade * fade * (3 - 2 * fade))
-        L.raster_holdout(scr(p), c32(sh), fc, len(fc), B)
+        L.raster_holdout(scr(p), c32(np.zeros(len(p))), fc, len(fc), B)
         if E('TORSO', 1):
             L.raster_holdout(scr(TORSO[0]), c32(np.zeros(len(TORSO[0]))), TORSO[1], len(TORSO[1]), B)
     out = np.empty((Ht, Wd, 4), np.uint8)
@@ -142,6 +140,25 @@ def view(yaw, pitch, ppc, ss=3, neck=True, P=None, faces=None):
         blk = lambda v: v.reshape(Ht, ss, Wd, ss).sum((1, 3))
         shade = blk((idb == 2) * (rgb[..., 0] / 32768.0))        # the shadow on the neck is not hair: it stays as drawn
         out[..., 3] = (np.clip((blk(fac * hit) + shade) / (ss * ss), 0, 1) * 255 + .5).astype(np.uint8)
+    if neck and E('NECKSHADE', .6) > 0:
+        # The head's shadow on the neck and the collar: deep right under the mask's lower edge, gone a hand lower, and
+        # soft all round. It is laid over whatever shows there, by how far below the mask a place is (not by the shape
+        # of a neck: every wearer's is different, and a shadow with a neck's outline drawn into it looks like a plate).
+        a = out[..., 3].astype(np.float32) / 255
+        r = max(1, int(round(.35 * ppc)))
+        bulk = cv2.dilate(cv2.erode((a > .5).astype(np.uint8), np.ones((2 * r + 1, 2 * r + 1), np.uint8)), np.ones((2 * r + 1, 2 * r + 1), np.uint8))   # not single strands
+        below = np.empty((Ht, Wd), np.float32); run = np.full(Wd, 1e3, np.float32)
+        for y in range(Ht):
+            run = np.where(bulk[y] > 0, 0, run + 1 / ppc); below[y] = run
+        t = np.clip(below / E('SHADELEN', 4.5), 0, 1)
+        deep = cv2.GaussianBlur((1 - t * t * (3 - 2 * t)) * (below < 1e3), (0, 0), .45 * ppc)
+        xm, ym = (np.arange(Wd) + .5) / ppc + BOX[0], BOX[2] - (np.arange(Ht) + .5) / ppc
+        soft = lambda v: np.clip(v, 0, 1) ** 2 * (3 - 2 * np.clip(v, 0, 1))
+        zone = soft((9.0 - np.abs(xm)) / 3.5)[None] * soft((-10.5 - ym) / 2)[:, None] * soft((ym + 23.5) / 4)[:, None]
+        sh = E('NECKSHADE', .6) * deep * zone * (1 - a)
+        na = a + sh
+        out[..., :3] = (out[..., :3] * (a / np.maximum(na, 1e-6))[..., None] + .5).astype(np.uint8)
+        out[..., 3] = (np.clip(na, 0, 1) * 255 + .5).astype(np.uint8)
     # a lock whose upper part is hidden behind the shoulders must not hang in the air: only what is joined to the head stays
     n_, lab, st, _ = cv2.connectedComponentsWithStats((out[..., 3] > 12).astype(np.uint8), 8)
     if n_ > 2:

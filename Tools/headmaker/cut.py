@@ -35,19 +35,29 @@ row = lambda y: int(round((Y0 - y) * K)); colx = lambda x: int(round((x - X0) * 
 # the plate: a smooth sheet that leans forward on its way down. Its slope is read off the middle column.
 TOP = E('PLATETOP', -15.0)
 ys = np.arange(TOP - 1.5, -33.5, -.5)
-mid = np.array([np.nanmedian(zz[row(y), colx(-2.5):colx(2.5)]) for y in ys])
-b, a = np.polyfit(ys, mid, 1)
+import warnings
+with warnings.catch_warnings():
+    warnings.simplefilter('ignore')                                     # a row with no surface in it has no middle
+    mid = np.array([np.nanmedian(zz[row(y), colx(-2.5):colx(2.5)]) for y in ys])
+there = np.isfinite(mid)
 CURVE = E('CURVE', .0056)
-print('plate: z = %.2f %+.3f*y - %.4f*x^2   (misfit in the middle column: %.2f cm)' % (a, b, CURVE, np.abs(a + b * ys - mid).max()))
 yy, xx = Y0 - (np.arange(H) + .5) / K, X0 + (np.arange(W) + .5) / K
-sheet = a + b * yy[:, None] - CURVE * xx[None] ** 2
-h = zz - sheet
-flat = (np.abs(h) < E('FLAT', .75)) & (yy[:, None] < TOP + .4)
-flat = cv2.morphologyEx(flat.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-n, lab = cv2.connectedComponents(flat, connectivity=4)
-plate = lab == lab[row(-20), colx(0)]
-plate = cv2.dilate(plate.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
-print('plate area: %.0f cm2, reaches y %.1f .. %.1f, x %.1f .. %.1f' % (plate.sum() / K / K, yy[plate.any(1)].min(), yy[plate.any(1)].max(), xx[plate.any(0)].min(), xx[plate.any(0)].max()))
+plate, a, b = np.zeros((H, W), bool), 0.0, 0.0
+if there.sum() >= 12 and np.isfinite(zz[row(-20), colx(0)]):           # a head with short hair comes with a neck stub and no plate
+    b, a = np.polyfit(ys[there], mid[there], 1)
+    print('plate: z = %.2f %+.3f*y - %.4f*x^2   (misfit in the middle column: %.2f cm)' % (a, b, CURVE, np.abs(a + b * ys - mid)[there].max()))
+    sheet = a + b * yy[:, None] - CURVE * xx[None] ** 2
+    h = zz - sheet
+    flat = (np.abs(h) < E('FLAT', .75)) & (yy[:, None] < TOP + .4)
+    flat = cv2.morphologyEx(flat.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    n, lab = cv2.connectedComponents(flat, connectivity=4)
+    if lab[row(-20), colx(0)]:
+        plate = lab == lab[row(-20), colx(0)]
+        plate = cv2.dilate(plate.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+if plate.any():
+    print('plate area: %.0f cm2, reaches y %.1f .. %.1f, x %.1f .. %.1f' % (plate.sum() / K / K, yy[plate.any(1)].min(), yy[plate.any(1)].max(), xx[plate.any(0)].min(), xx[plate.any(0)].max()))
+else:
+    print('no plate under this head')
 
 px, py = np.clip(((V[:, 0] - X0) * K).astype(int), 0, W - 1), np.clip(((Y0 - V[:, 1]) * K).astype(int), 0, H - 1)
 on_plate = plate[py, px] & (np.abs(V[:, 2] - (a + b * V[:, 1] - CURVE * V[:, 0] ** 2)) < E('THICK', 1.0)) & (V[:, 1] < TOP + .4)
