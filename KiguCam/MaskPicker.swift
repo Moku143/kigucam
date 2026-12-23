@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The built-in masks in a row; the chosen one stands taller.
+/// The built-in masks in a row, as a camera has its modes; the chosen one is ringed in yellow.
 struct MaskPicker: View {
     @Binding var mask: Mask
 
@@ -8,18 +8,21 @@ struct MaskPicker: View {
 
     var body: some View {
         // shortcut: a plain row fits five masks, make it scroll when there are more
-        HStack(alignment: .bottom, spacing: 0) {
+        HStack(spacing: 14) {
             ForEach(Mask.all) { item in
                 let chosen = item.id == mask.id
                 Button { mask = item } label: {
-                    VStack(spacing: 2) {
+                    VStack(spacing: 4) {
                         Image(uiImage: Self.heads[item.id]!)
                             .resizable().scaledToFit()
-                            .frame(height: chosen ? 82 : 60)
+                            .padding(5)
+                            .frame(width: 58, height: 58)
+                            .background(.white.opacity(0.12), in: Circle())
+                            .overlay(Circle().strokeBorder(chosen ? Color.yellow : Color.clear, lineWidth: 2.5))
                         Text(item.name)
-                            .font(.footnote.weight(chosen ? .heavy : .medium))
+                            .font(.caption.weight(chosen ? .semibold : .regular))
+                            .foregroundStyle(chosen ? Color.yellow : Color.white.opacity(0.85))
                     }
-                    .frame(maxWidth: .infinity)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -27,8 +30,6 @@ struct MaskPicker: View {
                 .accessibilityAddTraits(chosen ? .isSelected : [])
             }
         }
-        .frame(height: 110, alignment: .bottom)
-        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: mask.id)
         .sensoryFeedback(.selection, trigger: mask.id)
     }
 }

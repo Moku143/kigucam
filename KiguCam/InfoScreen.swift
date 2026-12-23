@@ -30,6 +30,5 @@ struct InfoScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("닫기") { dismiss() } } }
         }
-        .fontDesign(.rounded)
     }
 }

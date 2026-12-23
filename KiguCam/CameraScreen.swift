@@ -9,26 +9,33 @@ struct CameraScreen: View {
     @State private var showsInfo = false
     @State private var isTaking = false
 
+    // Laid out like the phone's own camera: black, the picture across the whole width, the shutter under it.
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 0) {
+            // For testing: the time one frame takes on this phone. Remove before the store release.
+            Text(verbatim: "\(camera.frameTime)ms")
+                .font(.caption.weight(.medium)).monospacedDigit()
+                .foregroundStyle(.white.opacity(0.6))
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
+                .padding(.horizontal, 16)
+                .opacity(camera.state == .running ? 1 : 0)
+                .accessibilityLabel("장면 하나에 \(camera.frameTime)밀리초")
+            viewfinder
+                .aspectRatio(3 / 4, contentMode: .fit)
+                .overlay(alignment: .bottom) { if camera.state == .running { sizes } }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            MaskPicker(mask: $mask).padding(.vertical, 10)
             HStack {
                 RoundButton(symbol: "info", label: "앱 정보와 개인정보 안내") { showsInfo = true }
                 Spacer()
-                Text("키구캠").font(.title3.weight(.heavy))
+                shutter
                 Spacer()
                 RoundButton(symbol: "arrow.triangle.2.circlepath", label: "앞뒤 카메라 바꾸기") { Task { await camera.flip() } }
                     .disabled(camera.state != .running)
             }
-            viewfinder
-                .aspectRatio(3 / 4, contentMode: .fit)
-                .overlay(alignment: .bottom) { if camera.state == .running { sizeSlider } }
-                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            MaskPicker(mask: $mask)
-            shutter
+            .padding(.horizontal, 28)
+            .padding(.bottom, 8)
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 12)
         .task { await camera.start() }
         .onChange(of: mask.id, initial: true) { camera.wear(mask, size: size) }
         .onChange(of: size) { camera.wear(mask, size: size) }
@@ -51,17 +58,31 @@ struct CameraScreen: View {
         }
     }
 
-    /// For finding the right size on a real phone while the masks are being designed, with the time one frame takes
-    /// on that phone. Remove before the store release.
-    private var sizeSlider: some View {
-        HStack(spacing: 10) {
-            Text(verbatim: "탈 크기 \(Int((size * 100).rounded()))% · \(camera.frameTime)ms").font(.footnote.weight(.heavy)).monospacedDigit()
-            Slider(value: $size, in: 0.6...1.1, step: 0.05).accessibilityLabel("탈 크기")
+    /// For finding the right size on a real phone while the masks are being designed: where a camera has its
+    /// zoom steps. Remove before the store release.
+    private var sizes: some View {
+        HStack(spacing: 0) {
+            Text("탈 크기").font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.8)).padding(.leading, 14)
+            ForEach([0.6, 0.7, 0.8, 0.9, 1.0], id: \.self) { step in
+                let chosen = abs(size - step) < 0.01
+                let percent = Int((step * 100).rounded())
+                Button { size = step } label: {
+                    Text(verbatim: chosen ? "\(percent)%" : "\(percent)")
+                        .font(chosen ? Font.footnote.weight(.bold) : Font.caption.weight(.semibold)).monospacedDigit()
+                        .foregroundStyle(chosen ? Color.yellow : Color.white)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("탈 크기 \(percent)%")
+                .accessibilityAddTraits(chosen ? .isSelected : [])
+            }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 4)
-        .background(.white.opacity(0.7), in: Capsule())
-        .padding(10)
+        .padding(.trailing, 6)
+        .background(.black.opacity(0.5), in: Capsule())
+        .padding(.bottom, 10)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .sensoryFeedback(.selection, trigger: size)
     }
 
     private var shutter: some View {
@@ -73,8 +94,8 @@ struct CameraScreen: View {
             }
         } label: {
             Circle().fill(.white)
-                .padding(6)
-                .overlay(Circle().strokeBorder(Color.ink, lineWidth: 4))
+                .padding(7)
+                .overlay(Circle().strokeBorder(.white, lineWidth: 3))
                 .frame(width: 76, height: 76)
         }
         .disabled(isTaking || camera.state != .running)
@@ -91,9 +112,10 @@ struct RoundButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.headline.weight(.bold))
-                .frame(width: 44, height: 44)
-                .background(.white.opacity(0.55), in: Circle())
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 48, height: 48)
+                .background(.white.opacity(0.16), in: Circle())
         }
         .accessibilityLabel(label)
     }
@@ -106,11 +128,11 @@ private struct Notice<Action: View>: View {
     var body: some View {
         VStack(spacing: 14) {
             Text(text).font(.headline).multilineTextAlignment(.center)
-            action.font(.headline.weight(.heavy)).underline()
+            action.font(.headline)
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.white.opacity(0.6))
+        .background(Color(white: 0.11))
     }
 }
 

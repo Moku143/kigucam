@@ -21,38 +21,46 @@ struct ResultScreen: View {
     @State private var showsFaces = false
     @State private var message: String?
 
+    // Like the camera's own look at a photo just taken: the photo, and under it "다시 찍기" and what to do with it.
     var body: some View {
-        VStack(spacing: 12) {
-            picture.frame(maxWidth: .infinity, maxHeight: .infinity)
-            Button(showsFaces ? "탈 보기" : "인식 보기") { showsFaces.toggle() }
-                .font(.subheadline.weight(.heavy)).underline()
-                .frame(minHeight: 44)
-                .disabled(made == nil)
-            // For testing: how the place of the hair gets filled on this phone. Remove with "인식 보기".
-            if showsFaces {
-                Text("지운 자리 메우기: " + (Kigurumi.remap.map { $0.isMetal ? "선명 (Metal)" : "선명 (예전 방식)" } ?? "흐림 (가져오기 실패)"))
-                    .font(.callout.weight(.semibold)).foregroundStyle(.secondary)
-            }
-            if let message {
-                Text(message).font(.callout.weight(.semibold)).multilineTextAlignment(.center)
-            }
-            MaskPicker(mask: $mask).disabled(kigurumi?.faces.isEmpty == true)
-            HStack(spacing: 10) {
-                Button("다시 찍기", action: retake).buttonStyle(Pill(isMain: false))
-                Button(isSaved ? "저장했어요" : "사진에 저장") { Task { await save() } }
-                    .buttonStyle(Pill(isMain: true))
-                    .disabled(made == nil || isWorking || isSaved)
+        VStack(spacing: 0) {
+            HStack {
+                // For testing recognition. Remove before the store release.
+                Button(showsFaces ? "탈 보기" : "인식 보기") { showsFaces.toggle() }
+                    .buttonStyle(BarWords(isMain: false))
+                    .disabled(made == nil)
+                Spacer()
                 if made != nil {
                     ShareLink(item: Self.shared) {
-                        Image(systemName: "square.and.arrow.up").font(.headline.weight(.bold)).accessibilityLabel("공유")
+                        Image(systemName: "square.and.arrow.up").font(.body.weight(.semibold)).accessibilityLabel("공유")
                     }
-                    .buttonStyle(Pill(isMain: false, isRound: true))
+                    .buttonStyle(BarWords(isMain: false))
                     .disabled(isWorking)
                 }
             }
+            .padding(.horizontal, 20)
+            picture.frame(maxWidth: .infinity, maxHeight: .infinity)
+            // For testing: how the place of the hair gets filled on this phone. Remove with "인식 보기".
+            if showsFaces {
+                Text("지운 자리 메우기: " + (Kigurumi.remap.map { $0.isMetal ? "선명 (Metal)" : "선명 (예전 방식)" } ?? "흐림 (가져오기 실패)"))
+                    .font(.footnote).foregroundStyle(.white.opacity(0.6))
+                    .padding(.top, 8)
+            }
+            if let message {
+                Text(message).font(.callout.weight(.semibold)).multilineTextAlignment(.center)
+                    .padding(.horizontal, 20).padding(.top, 8)
+            }
+            MaskPicker(mask: $mask).disabled(kigurumi?.faces.isEmpty == true).padding(.vertical, 10)
+            HStack {
+                Button("다시 찍기", action: retake).buttonStyle(BarWords(isMain: false))
+                Spacer()
+                Button(isSaved ? "저장했어요" : "사진에 저장") { Task { await save() } }
+                    .buttonStyle(BarWords(isMain: true))
+                    .disabled(made == nil || isWorking || isSaved)
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 8)
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 12)
         .task(id: mask.id) { await wear() }
         .task(id: showsFaces) {
             guard showsFaces, marked == nil, let kigurumi else { return }
@@ -72,7 +80,6 @@ struct ResultScreen: View {
                     FaceMarks(faces: kigurumi.faces.map(\.points), photoSize: kigurumi.photo.extent.size)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
             .overlay {
                 if isWorking {
                     ProgressView().controlSize(.large).tint(.white)
@@ -124,18 +131,17 @@ struct ResultScreen: View {
     }
 }
 
-private struct Pill: ButtonStyle {
+/// Words (or a sign) in the bars above and under the photo; what goes on from here is in yellow.
+private struct BarWords: ButtonStyle {
     let isMain: Bool
-    var isRound = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.headline.weight(.heavy))
-            .lineLimit(1).minimumScaleFactor(0.7)
-            .frame(maxWidth: isRound ? 56 : .infinity, minHeight: 56)
-            .foregroundStyle(isMain ? Color.white : Color.ink)
-            .background(isMain ? Color.ink : Color.white.opacity(0.6), in: Capsule())
-            .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.45)
+            .font(.body.weight(isMain ? .semibold : .regular))
+            .foregroundStyle(isMain ? Color.yellow : Color.white)
+            .frame(minWidth: 44, minHeight: 48)
+            .contentShape(Rectangle())
+            .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
     }
 }

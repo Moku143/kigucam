@@ -26,7 +26,7 @@ final class ScreenTests: XCTestCase {
         XCTAssertTrue(app.buttons["사진 찍기"].waitForExistence(timeout: 10))
         sleep(12)                                                              // the video is drawn off the main thread, slowly in a simulator
         shot("screen-camera")
-        app.sliders["탈 크기"].adjust(toNormalizedSliderPosition: 0)
+        app.buttons["탈 크기 60%"].tap()
         sleep(20)
         shot("screen-camera-small")
     }
