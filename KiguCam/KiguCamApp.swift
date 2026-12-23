@@ -18,14 +18,19 @@ struct RootView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let photo {
-                ResultScreen(photo: photo, mask: $mask, size: size) { self.photo = nil }
+                ResultScreen(photo: photo, mask: worn, size: size) { self.photo = nil }
             } else {
-                CameraScreen(camera: camera, mask: $mask, size: $size) { photo = $0 }
+                CameraScreen(camera: camera, mask: worn, size: $size) { photo = $0 }
             }
         }
         .foregroundStyle(.white)
         .tint(.yellow)
-        .onChange(of: mask.id) { size = mask.ownSize }
+    }
+
+    /// Choosing a mask sets the size it is made for in the same step: set a moment later, the photo screen
+    /// would already have started drawing the new mask at the last one's size.
+    private var worn: Binding<Mask> {
+        Binding { mask } set: { mask = $0; size = $0.ownSize }
     }
 
     /// UI tests hand a picture over, because the simulator has no camera.
