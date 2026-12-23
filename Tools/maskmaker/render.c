@@ -155,6 +155,62 @@ void raster_mesh(const float *S, const float *A, const int *F, long nf, const fl
   }
 }
 
+// a picture wrapped on a mesh, unlit: A per vertex as above; where the picture is see-through (alpha under one half) nothing is drawn
+void raster_picture(const float *S, const float *A, const int *F, long nf, const float *tex, const float *gloss, int tw, int th,
+                    const float *cap, const Buf *B) {
+#pragma omp parallel
+  {
+#pragma omp for schedule(static, 1)
+    for (int band = 0; band < 64; band++) {
+      int y0b = (long)B->h * band / 64, y1b = (long)B->h * (band + 1) / 64;
+      for (long f = 0; f < nf; f++) {
+        const int *v = F + f * 3;
+        const float *a = S + v[0] * 3L, *b = S + v[1] * 3L, *c = S + v[2] * 3L;
+        float mny = fminf(a[1], fminf(b[1], c[1])), mxy = fmaxf(a[1], fmaxf(b[1], c[1]));
+        if (mxy < y0b || mny > y1b) continue;
+        float area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+        if (fabsf(area) < 1e-9f) continue;
+        float ia = 1 / area;
+        int y0 = (int)ceilf(mny - .5f), y1 = (int)floorf(mxy - .5f);
+        int x0 = (int)ceilf(fminf(a[0], fminf(b[0], c[0])) - .5f), x1 = (int)floorf(fmaxf(a[0], fmaxf(b[0], c[0])) - .5f);
+        if (y0 < y0b) y0 = y0b;
+        if (y1 >= y1b) y1 = y1b - 1;
+        if (x0 < 0) x0 = 0;
+        if (x1 >= B->w) x1 = B->w - 1;
+        for (int y = y0; y <= y1; y++)
+          for (int x = x0; x <= x1; x++) {
+            float px = x + .5f, py = y + .5f;
+            float w1 = ((px - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (py - a[1])) * ia;
+            float w2 = ((b[0] - a[0]) * (py - a[1]) - (px - a[0]) * (b[1] - a[1])) * ia;
+            float w0 = 1 - w1 - w2;
+            if (w0 < -1e-4f || w1 < -1e-4f || w2 < -1e-4f) continue;
+            float z = w0 * a[2] + w1 * b[2] + w2 * c[2];
+            size_t p = (size_t)y * B->w + x;
+            if (z <= B->z[p]) continue;
+            float q[8];
+            for (int k = 0; k < 8; k++) q[k] = w0 * A[v[0] * 8L + k] + w1 * A[v[1] * 8L + k] + w2 * A[v[2] * 8L + k];
+            float u = fminf(fmaxf(q[5], 0), tw - 1.01f), vv = fminf(fmaxf(q[6], 0), th - 1.01f);
+            int iu = (int)u, iv = (int)vv;
+            float fu = u - iu, fv = vv - iv;
+            const float *T = tex + ((size_t)iv * tw + iu) * 3, *T2 = T + (size_t)tw * 3;
+            const float *G = gloss + (size_t)iv * tw + iu;
+            float gl = (G[0] + fu * (G[1] - G[0])) * (1 - fv) + (G[tw] + fu * (G[tw + 1] - G[tw])) * fv;   // here: the picture's alpha
+            if (gl < .5f) continue;
+            gl = 0;
+            float sp = q[3] + (q[4] - q[3]) * gl;
+            B->z[p] = z; B->id[p] = 1;
+            for (int k = 0; k < 3; k++) {
+              float t0 = T[k] + fu * (T[k + 3] - T[k]), t1 = T2[k] + fu * (T2[k + 3] - T2[k]);
+              float al = t0 + fv * (t1 - t0);
+              al += q[7] * (cap[k] - al);
+              B->rgb[p * 3 + k] = ENC(al * q[k] + sp * (1 - q[7]));
+            }
+          }
+      }
+    }
+  }
+}
+
 // neck and shoulders: hide what is behind them, keep only the shadow that falls on them (alpha in rgb[0])
 void raster_holdout(const float *S, const float *A, const int *F, long nf, const Buf *B) {
   for (long f = 0; f < nf; f++) {

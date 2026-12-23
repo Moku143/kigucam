@@ -37,6 +37,29 @@ gcc -O3 -march=native -ffast-math -fopenmp -shared -fPIC -o librender.so render.
 python3 build.py 새탈이름
 ```
 
+### 그린 머리를 입체로 바꿔 만드는 탈 (`하나`)
+
+`하나`는 직접 뽑은 캐릭터 그림을 입체로 바꿔서 만든 탈입니다. `Tools/headmaker`가 그 순서를 담고 있습니다.
+
+1. 같은 머리를 정면·반측면·옆·뒤로 그린 그림 한 장을 `views.py`로 네모난 그림 여러 장으로 자릅니다 (오른쪽은 왼쪽을 뒤집은 것).
+2. 정면·뒤·왼쪽·오른쪽 네 장을 그림→입체 변환(Hunyuan3D)에 넣어 `.glb` 파일을 받습니다.
+3. `load.py`로 읽고, `head.py find`로 눈·코끝·턱을 찾아 탈의 자리(눈높이 0, 턱 −10cm)에 세웁니다.
+4. `cut.py`가 쓰는 사람 몫인 목과, 변환기가 머리카락 사이에 채워 넣은 가슴판을 잘라냅니다.
+5. `paint.py`가 입체의 얼굴 칠(눈 둘레와 앞머리 밑이 번져 있음)을 정면 그림으로 다시 입히고, 머리카락과 피부색을 그림에 맞춥니다.
+6. `head.py build`가 55방향 그림과 `mask.json`을 `Masks/`에 씁니다. 턱 아래 긴 머리카락은 고개를 따라 덜 돌고, 쓰는 사람의 목·어깨·가슴 뒤로 가는 머리카락은 가려집니다.
+
+```
+cd Tools/headmaker
+pip install trimesh
+python3 views.py 그림.png hair
+python3 load.py 받은파일.glb hair && python3 head.py hair find && python3 cut.py hair
+python3 paint.py hair work/hair_front.png
+COLOR='#B5573A' ORDER=-1 python3 head.py hair build hana 하나
+```
+
+`mask.json`의 `wornSize`는 그 탈을 고르면 맞춰지는 크기입니다 (없으면 80%). 그림 비율 그대로 써야 하는 탈은 1로 둡니다.
+그림과 `.glb` 원본은 저장소에 넣지 않았습니다 (`work/`는 git에서 빠집니다).
+
 임시 탈 4종도 이 프로젝트를 위해 새로 만든 것입니다. 기존 애니메이션 캐릭터를 본뜬 탈은 App Store 심사에서 거절될 수 있으니 넣지 마세요.
 시험 사진(`KiguCamTests/Photos`)의 사람은 MakeHuman(CC0)으로 만든 가상 인물입니다. `shelf`와 `window`는 배경이 또렷한 방 안 사진으로, 그 배경도 직접 그려 넣은 것입니다 (책장·문·시계·창문).
 
