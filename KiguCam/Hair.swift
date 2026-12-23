@@ -33,13 +33,15 @@ struct HairPatch: Equatable {
 
     /// - rgba: the small copy of the photo, sRGB, 4 bytes a cell
     /// - chance: how sure the hair model is of each cell, 0...255
+    /// - person: how sure Apple's model for cutting people out of a picture is that somebody is in each cell, 0...255,
+    ///   when it has run. Hair and a head are part of somebody: where nobody is, nothing is painted out.
     /// - faces: the faces that will wear a mask, in cells of the copy
     /// - before: in video, the patch made the last time
     ///
     /// Nil when nobody wears a mask.
-    init?(rgba: [UInt8], chance: [UInt8], width: Int, height: Int, faces: [FacePoints], before: HairPatch? = nil) {
+    init?(rgba: [UInt8], chance: [UInt8], person: [UInt8]? = nil, width: Int, height: Int, faces: [FacePoints], before: HairPatch? = nil) {
         let count = width * height
-        guard count > 0, rgba.count == count * 4, chance.count == count else { return nil }
+        guard count > 0, rgba.count == count * 4, chance.count == count, person.map({ $0.count == count }) ?? true else { return nil }
 
         // brightness and two colour axes (Y'CbCr): cheap, and close enough to how different two colours look
         func colour(_ i: Int) -> SIMD3<Float> {
@@ -63,6 +65,26 @@ struct HairPatch: Equatable {
             guard x0 < x1, y0 < y1 else { continue }
             let (xs, ys) = (x0..<x1, y0..<y1)
 
+            // Only what is part of somebody can be hair or a head. The outline is trusted when it has this face inside
+            // it (it was drawn for the picture as a whole and may have missed a small or a drawn face); a little beyond
+            // it still counts, because it cuts fine hair short. Everything below asks it before painting a cell out:
+            // the room behind a head stays whatever its colour and whatever the hair model makes of it.
+            var body: [Bool]?
+            if let person {
+                func isIn(_ p: CGPoint) -> Bool {
+                    let (x, y) = (Int(p.x), Int(p.y))
+                    return x >= 0 && x < width && y >= 0 && y < height && person[y * width + x] >= 128
+                }
+                if [CGPoint(x: cx, y: cy), face.nose, face.mouth].filter(isIn).count >= 2 {
+                    var near = [Bool](repeating: false, count: count)
+                    var inside: [Int] = []
+                    for y in ys { for i in y * width + x0..<y * width + x1 where person[i] >= 128 { near[i] = true; inside.append(i) } }
+                    _ = Self.spread(&near, from: inside, steps: max(1, Int((0.1 * s).rounded())), xs, ys, width) { _ in true }
+                    body = near
+                }
+            }
+            func isSomebody(_ i: Int) -> Bool { body?[i] ?? true }
+
             // The throat stays as it is, whatever the model makes of it: the mask stands on it, and it shows under every
             // mask. The shadow under a chin and a dark collar are half believed to be hair, and a neck with bites out
             // of it, filled with pieces of jacket, is far worse than a strand of hair left lying on it. From the chin
@@ -80,11 +102,11 @@ struct HairPatch: Equatable {
                 let (dx, dy) = (abs(Double(i % width) - cx) / s, (Double(i / width) - cy) / s)
                 return dx < (dy < 1 ? 1.05 : 1.45)
             }
-            func isBelieved(_ i: Int) -> Bool { chance[i] >= (isNear(i) ? 128 : 153) && !isThroat(i) }
+            func isBelieved(_ i: Int) -> Bool { chance[i] >= (isNear(i) ? 128 : 153) && !isThroat(i) && isSomebody(i) }
             // Sure hair on and round the head, and from there through everything the model calls hair.
             var mine = [Bool](repeating: false, count: count)
             var sure: [Int] = []
-            for y in ys { for x in xs where chance[y * width + x] >= 153 && isNear(y * width + x) && !isThroat(y * width + x) { sure.append(y * width + x) } }
+            for y in ys { for x in xs where chance[y * width + x] >= 153 && isNear(y * width + x) && isBelieved(y * width + x) { sure.append(y * width + x) } }
             if sure.count < max(4, Int(0.05 * s * s)) { sure = [] }             // a few stray cells are no hair
             sure.forEach { mine[$0] = true }
             var hair = sure + Self.spread(&mine, from: sure, steps: .max, xs, ys, width, where: isBelieved)
@@ -114,7 +136,7 @@ struct HairPatch: Equatable {
             // ends at a clear line, and a margin would cut a jagged strip off the neck.
             hair.forEach { isHair[$0] = true }
             hair += Self.spread(&mine, from: hair, steps: max(2, Int((0.07 * s).rounded())), 0..<width, 0..<height, width) {
-                !isThroat($0) && !(isNeck($0) && skinGap(colour($0)) < 2.5)
+                !isThroat($0) && isSomebody($0) && !(isNeck($0) && skinGap(colour($0)) < 2.5)
             }
             // The head itself goes as well, or a mask smaller than the head would leave ears and a forehead showing
             // round it: the skull, and what has the colour of skin close round it (an ear, seen from the side).
@@ -123,14 +145,14 @@ struct HairPatch: Equatable {
             let middle = cx - max(-0.45 * s, min(0.45 * s, 3 * (Double(face.nose.x) - cx)))
             var head: [Int] = []
             for y in ys {
-                for i in y * width + x0..<y * width + x1 where !isNeck(i) {
+                for i in y * width + x0..<y * width + x1 where !isNeck(i) && isSomebody(i) {
                     let (dx, dy) = ((Double(i % width) - middle) / (0.85 * s), (Double(y) - cy - 0.05 * s) / (1.1 * s))
                     if dx * dx + dy * dy < 1 { head.append(i) }
                 }
             }
             head.forEach { mine[$0] = true }
             head += Self.spread(&mine, from: head, steps: max(1, Int((0.3 * s).rounded())), xs, y0..<max(y0, min(y1, Int(face.chin.y))), width) {
-                !isNeck($0) && skinGap(colour($0)) < 2.5
+                !isNeck($0) && isSomebody($0) && skinGap(colour($0)) < 2.5
             }
             (hair + head).forEach { solid[$0] = true }
             head.forEach { isHair[$0] = true }

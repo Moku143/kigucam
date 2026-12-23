@@ -1,6 +1,44 @@
 import CoreImage
 import CoreML
 import CoreVideo
+import Vision
+
+/// A model's answer, one byte for every place, read on a grid laid over it: the middle of each cell, top row first.
+private func cells(of answer: CVPixelBuffer, width: Int, height: Int) -> [UInt8]? {
+    CVPixelBufferLockBaseAddress(answer, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(answer, .readOnly) }
+    guard CVPixelBufferGetPixelFormatType(answer) == kCVPixelFormatType_OneComponent8, let start = CVPixelBufferGetBaseAddress(answer) else { return nil }
+    let (w, h, row) = (CVPixelBufferGetWidth(answer), CVPixelBufferGetHeight(answer), CVPixelBufferGetBytesPerRow(answer))
+    let bytes = start.assumingMemoryBound(to: UInt8.self)
+    var cells = [UInt8](repeating: 0, count: width * height)
+    for y in 0..<height {
+        let line = (2 * y + 1) * h / (2 * height) * row
+        for x in 0..<width { cells[y * width + x] = bytes[line + (2 * x + 1) * w / (2 * width)] }
+    }
+    return cells
+}
+
+/// Says for every part of a picture whether somebody is there: Apple's own model for cutting people out of a picture
+/// (Vision), on the device. What gets painted out is hair and a head, so it is always part of somebody. The hair model
+/// alone takes dark clothes on a rack behind a dark-haired head for hair; this one knows they are the room.
+enum PersonModel {
+    /// 0...255 for every cell of a grid laid over the picture, top row first. Nil when the model cannot run.
+    /// - quick: for video
+    static func chance(of picture: CIImage, width: Int, height: Int, quick: Bool) -> [UInt8]? {
+        guard width > 0, height > 0, !picture.extent.isEmpty, !picture.extent.isInfinite else { return nil }
+        let request = VNGeneratePersonSegmentationRequest()
+        request.qualityLevel = quick ? .fast : .balanced
+        request.outputPixelFormat = kCVPixelFormatType_OneComponent8
+        #if targetEnvironment(simulator)
+        request.usesCPUOnly = true                                            // the simulator has nothing else
+        #endif
+        let e = picture.extent
+        let whole = picture.transformed(by: CGAffineTransform(translationX: -e.minX, y: -e.minY))
+        guard (try? VNImageRequestHandler(ciImage: whole, options: [:]).perform([request])) != nil,
+              let answer = request.results?.first?.pixelBuffer else { return nil }
+        return cells(of: answer, width: width, height: height)
+    }
+}
 
 /// Says for every part of a picture how sure it is that hair is there. Runs on the device.
 /// The model is MediaPipe's hair model (Apache License 2.0), turned into Models/Hair.mlpackage by Tools/hairmodel.
@@ -39,17 +77,7 @@ enum HairModel {
         defer { turn.unlock() }
         guard let asked = try? MLDictionaryFeatureProvider(dictionary: ["image": MLFeatureValue(pixelBuffer: square)]),
               let hair = try? model.prediction(from: asked).featureValue(for: "hair")?.imageBufferValue else { return nil }
-        CVPixelBufferLockBaseAddress(hair, .readOnly)
-        defer { CVPixelBufferUnlockBaseAddress(hair, .readOnly) }
-        guard CVPixelBufferGetPixelFormatType(hair) == kCVPixelFormatType_OneComponent8, let start = CVPixelBufferGetBaseAddress(hair) else { return nil }
-        let (w, h, row) = (CVPixelBufferGetWidth(hair), CVPixelBufferGetHeight(hair), CVPixelBufferGetBytesPerRow(hair))
-        let bytes = start.assumingMemoryBound(to: UInt8.self)
-        var chance = [UInt8](repeating: 0, count: width * height)
-        for y in 0..<height {
-            let line = (2 * y + 1) * h / (2 * height) * row                   // the middle of each cell
-            for x in 0..<width { chance[y * width + x] = bytes[line + (2 * x + 1) * w / (2 * width)] }
-        }
-        return chance
+        return cells(of: hair, width: width, height: height)
     }
 
     /// The same after a second look at every head from near. Shown the whole picture, the model loses the ends of
@@ -99,8 +127,9 @@ final class HairWatch {
             let before = latest?.patch
             queue.async { [self] in
                 let chance = HairModel.chance(of: picture, width: width, height: height, near: faces)
+                let person = PersonModel.chance(of: picture, width: width, height: height, quick: true)
                 queue.async { [self] in                                       // on its own, so that the camera has its frame back while the pieces are found
-                    let made = chance.flatMap { HairPatch(rgba: rgba, chance: $0, width: width, height: height, faces: faces, before: before) }
+                    let made = chance.flatMap { HairPatch(rgba: rgba, chance: $0, person: person, width: width, height: height, faces: faces, before: before) }
                     lock.lock()
                     latest = made.map { ($0, DispatchTime.now().uptimeNanoseconds) }
                     isBusy = false

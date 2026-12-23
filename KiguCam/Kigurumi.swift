@@ -23,7 +23,8 @@ struct Kigurumi {
         let found = seen.small.flatMap { small -> (bare: CIImage, hair: CIImage)? in
             let heads = seen.faces.map { Wearer($0.points, $0.light) }.filter(\.isWorn).map { small.cells($0.points) }
             guard !heads.isEmpty, let chance = HairModel.chance(of: photo, width: small.width, height: small.height, near: heads),
-                  let patch = HairPatch(rgba: small.rgba, chance: chance, width: small.width, height: small.height, faces: heads) else { return nil }
+                  let patch = HairPatch(rgba: small.rgba, chance: chance, person: PersonModel.chance(of: photo, width: small.width, height: small.height, quick: false),
+                                        width: small.width, height: small.height, faces: heads) else { return nil }
             return Self.headless(photo, patch, scale: small.scale)
         }
         self.photo = photo

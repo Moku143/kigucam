@@ -95,6 +95,33 @@ final class HairTests: XCTestCase {
         XCTAssertEqual(patch.cover[50 * width + 63], 255)           // the strand beside it goes as before
     }
 
+    /// Hair and a head are part of somebody. With the outline of the person at hand, nothing outside it is painted
+    /// out: not even a dark coat on a hanger that the hair model is sure is hair.
+    func testNothingOutsideThePersonIsPaintedOut() throws {
+        var (rgba, chance, isHair) = scene(shirt: blue)
+        for y in 30..<70 {
+            for x in 69...95 {
+                rgba.replaceSubrange((y * width + x) * 4..<(y * width + x) * 4 + 3, with: black)
+                chance[y * width + x] = 230
+            }
+        }
+        // the person: the head with its hair, the neck and the shirt
+        let person: [UInt8] = (0..<width * height).map { i in
+            let (x, y) = (Double(i % width), Double(i / width))
+            let isFace = pow((x - 48) / 13, 2) + pow((y - 48) / 17, 2) < 1, isBody = (40...56).contains(x) && y >= 62 || y >= 92
+            return isHair[i] || isFace || isBody ? 255 : 0
+        }
+        let alone = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face]))
+        XCTAssertEqual(alone.cover[50 * width + 85], 255)                                // the hair model alone takes the coat along
+        let patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, person: person, width: width, height: height, faces: [face]))
+        for (x, y) in [(85, 50), (76, 40), (90, 65)] { XCTAssertEqual(patch.cover[y * width + x], 0, "the coat at \(x), \(y)") }
+        XCTAssertEqual(isHair.indices.filter { isHair[$0] && patch.cover[$0] < 255 }.count, 0, "hair left uncovered")
+        for (x, y) in [(48, 40), (40, 44), (48, 33)] { XCTAssertEqual(patch.cover[y * width + x], 255, "the face at \(x), \(y)") }
+        // an outline that has missed this face is no outline
+        let missed = [UInt8](repeating: 0, count: width * height)
+        XCTAssertEqual(try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, person: missed, width: width, height: height, faces: [face])).cover, alone.cover)
+    }
+
     func testTheHoleIsFilledWithRealPictureAndNeverWithSkin() throws {
         let (rgba, chance, _) = scene(shirt: blue)
         let patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face]))
