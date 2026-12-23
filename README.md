@@ -37,9 +37,9 @@ gcc -O3 -march=native -ffast-math -fopenmp -shared -fPIC -o librender.so render.
 python3 build.py 새탈이름
 ```
 
-### 그린 머리를 입체로 바꿔 만드는 탈 (`하나`)
+### 그린 머리를 입체로 바꿔 만드는 탈 (`하나`, `두리`)
 
-`하나`는 직접 뽑은 캐릭터 그림을 입체로 바꿔서 만든 탈입니다. `Tools/headmaker`가 그 순서를 담고 있습니다.
+`하나`와 `두리`는 직접 뽑은 캐릭터 그림을 입체로 바꿔서 만든 탈입니다. `Tools/headmaker`가 그 순서를 담고 있습니다.
 
 1. 같은 머리를 정면·반측면·옆·뒤로 그린 그림 한 장을 `views.py`로 네모난 그림 여러 장으로 자릅니다 (오른쪽은 왼쪽을 뒤집은 것).
 2. 정면·뒤·왼쪽·오른쪽 네 장을 그림→입체 변환(Hunyuan3D)에 넣어 `.glb` 파일을 받습니다.
@@ -58,6 +58,7 @@ python3 paint.py hair work/hair_front.png
 COLOR='#B5573A' ORDER=-1 python3 head.py hair build hana 하나
 ```
 
+`두리`처럼 목 둘레에 머리카락이 없는 머리는 이렇게 굽습니다. 변환기가 목에 둘러 준 옷깃은 `COLLAR=8.6 python3 cut.py`로 잘라내고, `TORSO=0`으로 양갈래가 어깨 앞에 걸리게 하고, `JAWDEEP=1.7 JAWFADE=2.6 SHADETOP=-4.5 SHADEWIDE=6.6 SHADEEDGE=1.6 SHADECOL=32,24,30`으로 턱 바로 밑 그늘을 불투명하게 시작해 아래로 풀리게 합니다. 진짜 턱은 그린 턱보다 넓고 낮아서, 이 그늘이 없으면 탈의 턱 옆으로 삐져나옵니다. 턱 옆선이 드러나는 머리는 `JAWSOFT=14 JAW=.8 python3 paint.py`로 턱 밑 칠의 경계를 풀어 줍니다.
 눈과 머리카락 색이 다른 머리는 `IRIS=green`(또는 `blue`, 기본은 보라), `HAIR=dark`(검정·남색, 기본은 갈색 계열)를 앞에 붙여 돌립니다 (`tones.py`).
 `mask.json`의 `wornSize`는 그 탈을 고르면 맞춰지는 크기입니다 (없으면 80%). 그림 비율 그대로 써야 하는 탈은 1로 둡니다.
 그림과 `.glb` 원본은 저장소에 넣지 않았습니다 (`work/`는 git에서 빠집니다).

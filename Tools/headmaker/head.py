@@ -150,14 +150,20 @@ def view(yaw, pitch, ppc, ss=3, neck=True, P=None, faces=None):
         below = np.empty((Ht, Wd), np.float32); run = np.full(Wd, 1e3, np.float32)
         for y in range(Ht):
             run = np.where(bulk[y] > 0, 0, run + 1 / ppc); below[y] = run
-        t = np.clip(below / E('SHADELEN', 4.5), 0, 1)
-        deep = cv2.GaussianBlur((1 - t * t * (3 - 2 * t)) * (below < 1e3), (0, 0), .45 * ppc)
-        xm, ym = (np.arange(Wd) + .5) / ppc + BOX[0], BOX[2] - (np.arange(Ht) + .5) / ppc
         soft = lambda v: np.clip(v, 0, 1) ** 2 * (3 - 2 * np.clip(v, 0, 1))
-        zone = soft((9.0 - np.abs(xm)) / 3.5)[None] * soft((-10.5 - ym) / 2)[:, None] * soft((ym + 23.5) / 4)[:, None]
-        sh = E('NECKSHADE', .6) * deep * zone * (1 - a)
+        deep = E('NECKSHADE', .6) * (1 - soft(below / E('SHADELEN', 4.5)))
+        if E('JAWDEEP', 0) > 0:
+            # A head with a bare neck: right under its jaw the shadow is whole, then thins out. A real jaw is wider and
+            # often lower than a drawn one, and it would show beside the mask's chin; a mask's shell hides it the same way.
+            # (Only as wide as the wearer's own chin and neck are left standing, SHADEWIDE: beside them is the room.)
+            deep = np.maximum(deep, 1 - soft((below - E('JAWDEEP', 0)) / E('JAWFADE', 2.3)))
+        deep = cv2.GaussianBlur(deep * (below < 1e3), (0, 0), .45 * ppc)
+        xm, ym = (np.arange(Wd) + .5) / ppc + BOX[0], BOX[2] - (np.arange(Ht) + .5) / ppc
+        zone = soft((E('SHADEWIDE', 9.0) - np.abs(xm)) / E('SHADEEDGE', 3.5))[None] * soft((E('SHADETOP', -10.5) - ym) / 2)[:, None] * soft((ym + 23.5) / 4)[:, None]
+        sh = deep * zone * (1 - a)
         na = a + sh
-        out[..., :3] = (out[..., :3] * (a / np.maximum(na, 1e-6))[..., None] + .5).astype(np.uint8)
+        tone = np.array([float(v) for v in os.environ.get('SHADECOL', '0,0,0').split(',')], np.float32)
+        out[..., :3] = ((out[..., :3] * a[..., None] + tone * sh[..., None]) / np.maximum(na, 1e-6)[..., None] + .5).astype(np.uint8)
         out[..., 3] = (np.clip(na, 0, 1) * 255 + .5).astype(np.uint8)
     # a lock whose upper part is hidden behind the shoulders must not hang in the air: only what is joined to the head stays
     n_, lab, st, _ = cv2.connectedComponentsWithStats((out[..., 3] > 12).astype(np.uint8), 8)

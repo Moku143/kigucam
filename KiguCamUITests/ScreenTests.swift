@@ -14,7 +14,7 @@ final class ScreenTests: XCTestCase {
         let picture = try XCTUnwrap(Bundle(for: Self.self).path(forResource: "woman", ofType: "jpg"))
         app.launchEnvironment = ["TEST_PHOTO": picture, "TEST_FRAME": picture]
         app.launch()
-        for name in ["하나", "보리", "설아", "유자", "노을"] {
+        for name in ["하나", "두리", "보리", "설아", "유자", "노을"] {
             if name != "하나" { app.buttons["\(name) 탈"].tap() }
             XCTAssertTrue(app.descendants(matching: .any)["\(name) 탈을 쓴 사진"].waitForExistence(timeout: 90))
             shot("screen-result-\(name)")

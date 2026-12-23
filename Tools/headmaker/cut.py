@@ -69,6 +69,10 @@ neck = post & (V[:, 1] < E('NECKTOP', -7.4) + E('NECKRISE', 2.2) * t) & (V[:, 2]
 lum = vc @ np.array([.3, .59, .11], np.float32)
 hairy = tones.hair_of(vc)
 neck |= (skin | (~hairy & (lum > .45))) & (V[:, 1] < -10.6) & (np.abs(V[:, 0]) < 13) & (V[:, 2] > -10) & (V[:, 2] < 3.5)
+# a collar the generator has put round the neck stub (it does that for a head whose hair is short at the back): with
+# COLLAR set, everything that close round the neck's axis below the chin goes. Not for hair that hangs round the neck.
+if E('COLLAR', 0) > 0:
+    neck |= (V[:, 1] < E('COLLARTOP', -9.0)) & (np.hypot(V[:, 0], V[:, 2] + E('NECKZ', 4.5)) < E('COLLAR', 0))
 gone_v = on_plate | neck
 gone = gone_v[F].sum(1) >= 2
 # small bites out of the hair locks (where a lock lies as flat as the plate) are given back; only the big pieces go

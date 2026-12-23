@@ -9,7 +9,7 @@ final class KigurumiTests: XCTestCase {
     }
 
     func testEveryMaskIsComplete() throws {
-        XCTAssertEqual(Mask.all.map(\.id), ["hana", "bori", "seola", "yuja", "noeul"])
+        XCTAssertEqual(Mask.all.map(\.id), ["hana", "duri", "bori", "seola", "yuja", "noeul"])
         for mask in Mask.all {
             XCTAssertNotNil(mask.thumbnail, mask.id)
             XCTAssertEqual(mask.views.count, 55, mask.id)

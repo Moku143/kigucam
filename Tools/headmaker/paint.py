@@ -176,7 +176,7 @@ w_skin = (1 - w_draw) * (inz * on_skin * (1 - eye) + inz2 * on_skin * ~hairlike)
 # under the jaw nothing was ever drawn: what skin is there is in the head's own shadow
 skinlike = skin_of(tex0.astype(np.float32) / 255) & cov
 under = cov * step(-ny, .08, .5) * (pos[..., 1] < -4.5) * (pos[..., 1] > -11.5) * (pos[..., 2] > -7) * (np.abs(pos[..., 0]) < 8.5)
-w_jaw = (1 - w_draw - w_skin).clip(0, 1) * cv2.GaussianBlur(under.astype(np.float32), (0, 0), 3) * cov * E('JAW', 1.0)
+w_jaw = (1 - w_draw - w_skin).clip(0, 1) * cv2.GaussianBlur(under.astype(np.float32), (0, 0), E('JAWSOFT', 3)) * cov * E('JAW', 1.0)
 covf = cov.astype(np.float32)
 soft = lambda w: (cv2.GaussianBlur(w.astype(np.float32) * covf, (0, 0), 1.0) / np.maximum(cv2.GaussianBlur(covf, (0, 0), 1.0), 1e-4) * covf)[..., None]
 w_draw, w_skin, w_jaw = soft(w_draw), soft(w_skin), soft(w_jaw)
