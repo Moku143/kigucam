@@ -58,7 +58,7 @@ for (name, people) in known.sorted(by: { $0.key < $1.key }) {
         // (the picture's own edge repeated where it has drifted away, or hair would be painted with the blackness there)
         Kigurumi.context.render(picture.clampedToExtent().transformed(by: CGAffineTransform(scaleX: fit, y: fit).concatenating(CGAffineTransform(translationX: CGFloat(4 * step), y: 0))), to: frame)
         let start = Date()
-        last = Kigurumi.live(frame, &follower, watch, in: Mask.all[0], size: Mask.usualSize)
+        last = Kigurumi.live(frame, &follower, watch, in: Mask.all[0], size: Mask.all[0].ownSize)
         _ = Kigurumi.context.createCGImage(last, from: last.extent)
         if step > 0 { spent += Date().timeIntervalSince(start) }
     }
@@ -191,5 +191,5 @@ for name in ["long", "long-turned"] {
     if there < 0.7 * beside || there > 2.5 * beside { complain("\(name): what is painted over the hair is blurred, or hair is left") }
 }
 // the smallest size the slider offers, to look at
-try Kigurumi(photoData: Data(contentsOf: photos.appendingPathComponent("woman.jpg")))?.wearing(Mask.all[0], size: 0.6)?.write(to: out.appendingPathComponent("mac-woman-bori-size60.jpg"))
+try Kigurumi(photoData: Data(contentsOf: photos.appendingPathComponent("woman.jpg")))?.wearing(Mask.all[0], size: 0.6)?.write(to: out.appendingPathComponent("mac-woman-\(Mask.all[0].id)-size60.jpg"))
 exit(wrong == 0 ? 0 : 1)

@@ -35,9 +35,9 @@ struct Kigurumi {
     /// True when there are faces, but every one is turned too far to wear a mask.
     var isTurnedAway: Bool { !faces.isEmpty && !faces.contains { Wearer($0.points, $0.light).isWorn } }
 
-    func wearing(_ mask: Mask, size: Double = Mask.usualSize) -> Data? {
+    func wearing(_ mask: Mask, size: Double? = nil) -> Data? {
         var wearers = faces.map { Wearer($0.points, $0.light) }
-        return file(Self.dress(bare, &wearers, in: mask, size: size))
+        return file(Self.dress(bare, &wearers, in: mask, size: size ?? mask.ownSize))
     }
 
     /// For testing recognition: the photo with what gets painted out shown in pink. Remove before the store release.

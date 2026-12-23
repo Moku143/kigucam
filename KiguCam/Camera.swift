@@ -30,7 +30,7 @@ final class Camera: NSObject {
     @ObservationIgnored private var follower = Follower()
     @ObservationIgnored private let hair = HairWatch()
     @ObservationIgnored private var spent = (time: 0.0, frames: 0)
-    @ObservationIgnored private var look = (mask: Mask.all[0], size: Mask.usualSize)
+    @ObservationIgnored private var look = (mask: Mask.all[0], size: Mask.all[0].ownSize)
     @ObservationIgnored private var rotation: AVCaptureDevice.RotationCoordinator?
     @ObservationIgnored private var waiting: CheckedContinuation<Data?, Never>?
 

@@ -39,6 +39,8 @@ extension Mask {
     /// The heads are drawn far wider than a person's (about 27 cm across), but only just tall enough to hide one.
     /// So a smaller size (1 = as drawn) takes off the width, and only half as much off the height.
     static let usualSize = 0.8
+    /// The size this mask is worn at until another is chosen.
+    var ownSize: Double { wornSize ?? Mask.usualSize }
     /// A head turned further than this to either side, in degrees, wears no mask.
     static let widestYaw = 45.0
 

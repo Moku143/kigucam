@@ -11,7 +11,7 @@ struct KiguCamApp: App {
 struct RootView: View {
     @State private var camera = Camera()
     @State private var mask = Mask.all[0]
-    @State private var size = Mask.usualSize
+    @State private var size = Mask.all[0].ownSize
     @State private var photo = Self.testPhoto
 
     var body: some View {
@@ -25,6 +25,7 @@ struct RootView: View {
         }
         .foregroundStyle(.white)
         .tint(.yellow)
+        .onChange(of: mask.id) { size = mask.ownSize }
     }
 
     /// UI tests hand a picture over, because the simulator has no camera.
