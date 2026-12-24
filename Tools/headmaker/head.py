@@ -248,6 +248,12 @@ elif what == 'build':
             if yaw == 0 and pitch == 0:                     # face-on picture for the picker, as build.py makes it
                 s_ = min(im.shape[:2]); left = (im.shape[1] - s_) // 2
                 Image.fromarray(im[:s_, left:left + s_]).resize((320, 320), Image.LANCZOS).save(f'{folder}/thumb.webp', quality=88)
+                # the mask's skin colour, for the wearer's own neck to be shown in: measured low on the face, left and
+                # right just above the chin line, because that is where the neck meets it (the cheeks are a little lighter)
+                q = np.array(pts) - [x0, y0]; size_ = np.hypot(*(q[4] - (q[0] + q[1]) / 2)); r_ = max(1, int(.04 * size_))
+                spots = [im[int(q[4][1] - .08 * size_) - r_:int(q[4][1] - .08 * size_) + r_ + 1, int(q[4][0] + s_ * .10 * size_) - r_:int(q[4][0] + s_ * .10 * size_) + r_ + 1] for s_ in (-1, 1)]
+                spots = np.concatenate([b[b[..., 3] == 255][:, :3] for b in spots])
+                skin_tone = '#%02X%02X%02X' % tuple(int(round(v)) for v in np.median(spots, 0))
             views.append(dict(file=f'{yaw}_{pitch}.webp', yaw=yaw, pitch=pitch, size=[im.shape[1], im.shape[0]], points=[[round(float(x - x0), 1), round(float(y - y0), 1)] for x, y in pts]))
-    json.dump(dict(id=mid, order=int(E('ORDER', 9)), name=label, color=os.environ.get('COLOR', '#c8673f'), wornSize=E('WORN', 1), views=views), open(f'{folder}/mask.json', 'w'), ensure_ascii=False, separators=(',', ':'))
+    json.dump(dict(id=mid, order=int(E('ORDER', 9)), name=label, color=os.environ.get('COLOR', '#c8673f'), skin=skin_tone, wornSize=E('WORN', 1), views=views), open(f'{folder}/mask.json', 'w'), ensure_ascii=False, separators=(',', ':'))
     print('built', len(views), 'views')

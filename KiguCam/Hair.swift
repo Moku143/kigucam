@@ -25,6 +25,9 @@ struct HairPatch: Equatable {
     let scene: [UInt8]
     /// Where there is none, a soft guess, 4 bytes a cell like the photo: the colours around, carried inwards.
     let paint: [UInt8]
+    /// Where the wearers' own necks and chests show as bare skin, 0...255 a cell: what stays of them under a mask.
+    /// There the picture is turned into the mask's skin colour. Empty when nothing told skin from the rest.
+    let neck: [UInt8]
 
     /// The point between the eyes of the biggest face.
     static func anchor(of faces: [FacePoints]) -> SIMD2<Float>? {
@@ -38,14 +41,15 @@ struct HairPatch: Equatable {
     /// - clothes: how sure the people model is that a cell shows clothes, 0...255, when it has run. Clothes are never
     ///   painted out from the eyes down: a collar or a hood that comes up to the chin is neither hair nor head, whatever
     ///   the hair model says.
+    /// - skin: how sure the people model is that a cell shows bare skin, 0...255, when it has run
     /// - faces: the faces that will wear a mask, in cells of the copy
     /// - before: in video, the patch made the last time
     ///
     /// Nil when nobody wears a mask.
-    init?(rgba: [UInt8], chance: [UInt8], person: [UInt8]? = nil, clothes: [UInt8]? = nil, width: Int, height: Int, faces: [FacePoints], before: HairPatch? = nil) {
+    init?(rgba: [UInt8], chance: [UInt8], person: [UInt8]? = nil, clothes: [UInt8]? = nil, skin bareSkin: [UInt8]? = nil, width: Int, height: Int, faces: [FacePoints], before: HairPatch? = nil) {
         let count = width * height
         guard count > 0, rgba.count == count * 4, chance.count == count, person.map({ $0.count == count }) ?? true,
-              clothes.map({ $0.count == count }) ?? true else { return nil }
+              clothes.map({ $0.count == count }) ?? true, bareSkin.map({ $0.count == count }) ?? true else { return nil }
 
         // brightness and two colour axes (Y'CbCr): cheap, and close enough to how different two colours look
         func colour(_ i: Int) -> SIMD3<Float> {
@@ -57,6 +61,7 @@ struct HairPatch: Equatable {
         var solid = [Bool](repeating: false, count: count)       // head and hair of any wearer, with a margin round the hair
         var isHair = solid                                        // and without
         var isSkin = [Bool](repeating: false, count: count)       // from the mouth down to the shoulders, generously: not for copying
+        var bare = [Float](repeating: 0, count: count)            // how sure of a wearer's own neck or chest showing as skin
         var largest = 0.0
         var anchor = SIMD2<Float>(repeating: 0)
         for face in faces {
@@ -87,10 +92,34 @@ struct HairPatch: Equatable {
                     body = near
                 }
             }
-            // Somebody's hair or head: not the room, and not their clothes. Clothes count from the eyes down, where a
-            // collar or a hood comes up beside the chin and the cheeks; on the crown the people model now and then takes
-            // hair for something worn, and there the mask covers whatever is left.
-            func isSomebody(_ i: Int) -> Bool { (body?[i] ?? true) && ((clothes?[i] ?? 0) < 128 || Double(i / width) < cy) }
+            // Clothes stay, from the eyes down, where a collar or a hood comes up beside the chin and the cheeks. (On the
+            // crown the people model now and then takes hair for something worn, and there the mask covers whatever is
+            // left.) Where the people model is sure of clothes, nine in ten, that settles it. Where it only leans to
+            // clothes and the hair model says hair, the cell goes with what it looks like: the hair on this head or the
+            // clothes under it. A real collar the people model is sure of, and it has the jacket's colour; the outer
+            // layer of long dark hair it takes for a hood half-heartedly, and that has the hair's colour.
+            var hairLook = SIMD3<Float>(repeating: 0), clothesLook = hairLook, hairs: Float = 0, cloths: Float = 0
+            if let clothes {
+                for y in ys {
+                    for i in y * width + x0..<y * width + x1 {
+                        if Double(y) < cy, chance[i] >= 153, clothes[i] < 128 {
+                            hairLook += colour(i)
+                            hairs += 1
+                        } else if Double(y) >= cy, clothes[i] >= 230, chance[i] < 128 {
+                            clothesLook += colour(i)
+                            cloths += 1
+                        }
+                    }
+                }
+            }
+            func isWorn(_ i: Int) -> Bool {
+                guard let clothes, clothes[i] >= 128, Double(i / width) >= cy else { return false }
+                guard clothes[i] < 230, chance[i] >= 128, hairs >= 20, cloths >= 20 else { return true }
+                let toClothes = (colour(i) - clothesLook / cloths) / SIMD3(40, 10, 10), toHair = (colour(i) - hairLook / hairs) / SIMD3(40, 10, 10)
+                return (toClothes * toClothes).sum() <= (toHair * toHair).sum()
+            }
+            // Somebody's hair or head: not the room, and not their clothes.
+            func isSomebody(_ i: Int) -> Bool { (body?[i] ?? true) && !isWorn(i) }
 
             // The throat stays as it is, whatever the model makes of it: the mask stands on it, and it shows under every
             // mask. The shadow under a chin and a dark collar are half believed to be hair, and a neck with bites out
@@ -162,11 +191,20 @@ struct HairPatch: Equatable {
                 !isNeck($0) && isSomebody($0) && skinGap(colour($0)) < 2.5
             }
             (hair + head).forEach { solid[$0] = true }
+            // The wearer's own neck and chest, where the people model sees bare skin: from the mouth down (above it
+            // the mask is) and no further out than shoulders go.
+            if let bareSkin {
+                let rows = max(0, Int(face.mouth.y))..<max(0, min(height, Int(Double(face.chin.y) + 2.4 * s) + 1))
+                let columns = max(0, Int(neck - 1.7 * s))..<max(0, min(width, Int(neck + 1.7 * s) + 1))
+                for y in rows { for i in y * width + columns.lowerBound..<y * width + columns.upperBound where bareSkin[i] >= 128 { bare[i] = max(bare[i], Float(bareSkin[i]) / 255) } }
+            }
             head.forEach { isHair[$0] = true }
             if s > largest { (largest, anchor) = (s, SIMD2(Float(cx), Float(cy))) }
             for y in ys { for i in y * width + x0..<y * width + x1 where isNeck(i) { isSkin[i] = true } }
         }
         guard largest > 0 else { return nil }
+        // (what is painted out is no skin any more; a soft edge, as the cover has)
+        self.neck = bareSkin == nil ? [] : Self.blurred(bare.indices.map { solid[$0] ? 0 : bare[$0] }, width, height, reach: 1).map { UInt8(max(0, min(255, $0 * 255 + 0.5))) }
 
         // A narrow soft edge only: across it the picture and what is painted over it show both at once.
         let soft = Self.blurred(solid.map { $0 ? Float(1) : 0 }, width, height, reach: 1)

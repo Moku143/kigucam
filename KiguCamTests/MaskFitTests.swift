@@ -102,6 +102,22 @@ final class MaskFitTests: XCTestCase {
         XCTAssertEqual(m[1] * x + m[3] * y + m[5], 4032 - Double(q.y), accuracy: 1e-6)
     }
 
+    /// A mask names the colour of its skin; the wearer's own neck is shown in it. In linear light: white is 1, and
+    /// sRGB's middle grey (188) is a half.
+    func testAMaskNamesItsSkin() {
+        var named = mask
+        XCTAssertNil(named.tone)
+        named.skin = "#FFBC00"
+        let tone = named.tone ?? SIMD3(repeating: -1)
+        XCTAssertEqual(tone.x, 1, accuracy: 1e-9)
+        XCTAssertEqual(tone.y, 0.5, accuracy: 0.01)
+        XCTAssertEqual(tone.z, 0, accuracy: 1e-9)
+        for bad in ["FFBC00", "#FFBC0", "#GGBC00", ""] {
+            named.skin = bad
+            XCTAssertNil(named.tone, bad)
+        }
+    }
+
     func testLight() {
         let f = FacePoints(leftEye: CGPoint(x: 40, y: 40), rightEye: CGPoint(x: 60, y: 40), nose: CGPoint(x: 50, y: 50), mouth: CGPoint(x: 50, y: 60), chin: CGPoint(x: 50, y: 75))
         func photo(_ left: [UInt8], _ right: [UInt8], _ rest: [UInt8]) -> [UInt8] {

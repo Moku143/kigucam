@@ -6,6 +6,9 @@ struct Light: Equatable {
     var fromLeft = false
     /// How much darker the far side is (0 = the mask's own shading is enough).
     var falloff = 0.0
+    /// The wearer's own skin as the photo has it: the mean of both cheeks, red, green and blue in linear light.
+    /// Nothing when it was not measured. The neck under a mask is turned from this colour into the mask's.
+    var skin = SIMD3<Double>(repeating: 0)
 
     /// `rgba` is a small sRGB copy of the photo, 4 bytes a pixel; the face points are in its pixels.
     static func measure(rgba: [UInt8], width: Int, height: Int, face: FacePoints) -> Light {
@@ -31,6 +34,7 @@ struct Light: Equatable {
         guard skin.g > 0.002, left.y > 0.0005, right.y > 0.0005 else { return Light(exposure: 0.3) }
 
         var light = Light()
+        light.skin = SIMD3(left.r + right.r, left.g + right.g, left.b + right.b) / 2
         // Dark skin must not dim the mask, so the brighter of "face" and "whole photo" decides.
         light.exposure = min(max(pow(max(skin.y / 0.30, scene.y / 0.20), 0.7), 0.3), 1.06)
         // Skin of every tone has nearly the same blue-to-green ratio; what differs is the light's colour.

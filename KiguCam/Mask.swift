@@ -16,6 +16,8 @@ struct Mask: Decodable, Identifiable, Equatable {
     let order: Int
     /// The size this mask is made to be worn at (1 = as drawn). Masks that say nothing are worn at `Mask.usualSize`.
     var wornSize: Double? = nil
+    /// The colour of the mask's skin, "#RRGGBB". The wearer's own neck is shown in it; masks that say nothing leave the neck as it is.
+    var skin: String? = nil
     let views: [View]
 
     static func load(from folder: URL) throws -> [Mask] {

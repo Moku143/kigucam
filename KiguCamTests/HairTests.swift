@@ -143,6 +143,47 @@ final class HairTests: XCTestCase {
         for (x, y) in [(48, 24), (33, 50), (63, 50)] { XCTAssertEqual(patch.cover[y * width + x], 255, "the hair at \(x), \(y)") }
     }
 
+    /// Where the people model only leans to clothes while the hair model says hair, the cell goes with what it looks
+    /// like. The outer layer of long black hair, taken for a hood: it has the hair's colour, and goes. A collar in the
+    /// shirt's blue, taken for hair: it has the shirt's colour, and stays.
+    func testLeaningToClothesIsSettledByTheLook() throws {
+        var (rgba, chance, isHair) = scene(shirt: blue)
+        var clothes = [UInt8](repeating: 0, count: width * height)
+        for i in 0..<width * height where i / width >= 92 { clothes[i] = 255 }             // the shirt: sure, and no hair on it
+        for y in 48..<86 { for x in Array(28..<32) + Array(64..<69) where isHair[y * width + x] { clothes[y * width + x] = 180 } }
+        for y in 78..<92 {
+            for x in 18..<28 {
+                rgba.replaceSubrange((y * width + x) * 4..<(y * width + x) * 4 + 3, with: blue)
+                chance[y * width + x] = 230
+                clothes[y * width + x] = 180
+            }
+        }
+        let alone = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face]))
+        XCTAssertEqual(alone.cover[84 * width + 22], 255)                                // the hair model alone takes the collar for hair
+        let patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, clothes: clothes, width: width, height: height, faces: [face]))
+        XCTAssertEqual(isHair.indices.filter { isHair[$0] && patch.cover[$0] < 255 }.count, 0, "hair left uncovered")
+        for (x, y) in [(22, 84), (20, 88), (24, 80)] { XCTAssertEqual(patch.cover[y * width + x], 0, "the collar at \(x), \(y)") }
+    }
+
+    /// What stays of a wearer under a mask is the neck. Where the people model sees bare skin from the mouth down, the
+    /// patch says so, for the neck to be shown in the mask's skin: not where the head was painted out, not on clothes,
+    /// not far out to the sides, and nowhere when no model told skin from the rest.
+    func testTheNeckIsWhereSkinShowsUnderTheChin() throws {
+        let (rgba, chance, isHair) = scene(shirt: blue)
+        // the people model: the face, the neck (40...56 wide, down to the shirt) and a hand far out to the left are skin
+        let skin: [UInt8] = (0..<width * height).map { i in
+            let (x, y) = (Double(i % width), Double(i / width))
+            let isFace = pow((x - 48) / 13, 2) + pow((y - 48) / 17, 2) < 1 && !isHair[i]
+            return isFace || (40...56).contains(x) && (62..<92).contains(y) || (2...8).contains(x) && (70..<80).contains(y) ? 255 : 0
+        }
+        let patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, skin: skin, width: width, height: height, faces: [face]))
+        XCTAssertEqual(patch.neck.count, width * height)
+        for (x, y) in [(48, 70), (44, 80), (52, 88)] { XCTAssertEqual(patch.neck[y * width + x], 255, "the neck at \(x), \(y)") }
+        for (x, y) in [(48, 40), (48, 30)] { XCTAssertEqual(patch.neck[y * width + x], 0, "painted out at \(x), \(y)") }       // the face, above the mouth
+        for (x, y) in [(48, 100), (20, 110), (5, 75), (90, 20)] { XCTAssertEqual(patch.neck[y * width + x], 0, "\(x), \(y)") } // the shirt, the hand, the room
+        XCTAssertEqual(try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face])).neck, [])
+    }
+
     func testTheHoleIsFilledWithRealPictureAndNeverWithSkin() throws {
         let (rgba, chance, _) = scene(shirt: blue)
         let patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face]))

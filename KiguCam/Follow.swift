@@ -34,6 +34,7 @@ struct Wearer: Equatable {
         next.light.exposure += part * (lit.exposure - light.exposure)
         next.light.red += part * (lit.red - light.red)
         next.light.blue += part * (lit.blue - light.blue)
+        if lit.skin.max() > 0 { next.light.skin = light.skin.max() > 0 ? light.skin + part * (lit.skin - light.skin) : lit.skin }
         next.light.falloff += part * ((lit.fromLeft == next.mirrored ? lit.falloff : 0) - light.falloff)
         next.light.fromLeft = next.mirrored
         // a mask that is on stays on a little past the limit, so it does not blink there

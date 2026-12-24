@@ -207,9 +207,9 @@ final class HairWatch {
             queue.async { [self] in
                 let chance = HairModel.chance(of: picture, width: width, height: height, near: faces)
                 let person = PersonModel.chance(of: picture, width: width, height: height, quick: true)
-                let clothes = PeopleModel.parts(of: picture, width: width, height: height, near: faces)?.clothes
+                let parts = PeopleModel.parts(of: picture, width: width, height: height, near: faces)
                 queue.async { [self] in                                       // on its own, so that the camera has its frame back while the pieces are found
-                    let made = chance.flatMap { HairPatch(rgba: rgba, chance: $0, person: person, clothes: clothes, width: width, height: height, faces: faces, before: before) }
+                    let made = chance.flatMap { HairPatch(rgba: rgba, chance: $0, person: person, clothes: parts?.clothes, skin: parts?.skin, width: width, height: height, faces: faces, before: before) }
                     lock.lock()
                     latest = made.map { ($0, DispatchTime.now().uptimeNanoseconds) }
                     isBusy = false

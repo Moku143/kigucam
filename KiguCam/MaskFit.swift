@@ -90,3 +90,15 @@ private extension CGPoint {
     var dx: Double { Double(x) }
     var dy: Double { Double(y) }
 }
+
+extension Mask {
+    /// The colour of the mask's skin in linear light (red, green, blue; 1 = white), when the mask names one.
+    var tone: SIMD3<Double>? {
+        guard let skin, skin.count == 7, skin.hasPrefix("#"), let all = UInt32(skin.dropFirst(), radix: 16) else { return nil }
+        func linear(_ byte: UInt32) -> Double {
+            let v = Double(byte & 255) / 255
+            return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        return SIMD3(linear(all >> 16), linear(all >> 8), linear(all))
+    }
+}
