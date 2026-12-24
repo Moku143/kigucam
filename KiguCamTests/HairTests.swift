@@ -165,6 +165,30 @@ final class HairTests: XCTestCase {
         for (x, y) in [(22, 84), (20, 88), (24, 80)] { XCTAssertEqual(patch.cover[y * width + x], 0, "the collar at \(x), \(y)") }
     }
 
+    /// Hair that the people model is all but sure is a hood goes all the same, where the hair model is surer still and
+    /// nothing that is worn has its colour. A collar of the hair's colour stays, as long as the hair model leaves some
+    /// of it alone: then that colour is one the clothes have.
+    func testACollarOfTheHairsColourStays() throws {
+        var (rgba, chance, isHair) = scene(shirt: blue)
+        var clothes = [UInt8](repeating: 0, count: width * height)
+        for i in 0..<width * height where i / width >= 92 { clothes[i] = 255 }             // the shirt
+        for y in 48..<86 { for x in Array(28..<32) + Array(64..<69) where isHair[y * width + x] { clothes[y * width + x] = 225 } }
+        let hood = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, clothes: clothes, width: width, height: height, faces: [face]))
+        XCTAssertEqual(isHair.indices.filter { isHair[$0] && hood.cover[$0] < 255 }.count, 0, "hair left uncovered")
+        // a black collar beside the neck: the hair model takes the top of it for hair
+        for y in 76..<92 {
+            for x in 12..<28 {
+                rgba.replaceSubrange((y * width + x) * 4..<(y * width + x) * 4 + 3, with: black)
+                chance[y * width + x] = y < 82 ? 230 : 0
+                clothes[y * width + x] = 225
+            }
+        }
+        let alone = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face]))
+        XCTAssertEqual(alone.cover[78 * width + 20], 255)                                // the hair model alone takes the collar for hair
+        let patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, clothes: clothes, width: width, height: height, faces: [face]))
+        for (x, y) in [(20, 78), (14, 80), (24, 77)] { XCTAssertEqual(patch.cover[y * width + x], 0, "the collar at \(x), \(y)") }
+    }
+
     /// What stays of a wearer under a mask is the neck. Where the people model sees bare skin from the mouth down, the
     /// patch says so, for the neck to be shown in the mask's skin: not where the head was painted out, not on clothes,
     /// not far out to the sides, and nowhere when no model told skin from the rest.
@@ -182,6 +206,21 @@ final class HairTests: XCTestCase {
         for (x, y) in [(48, 40), (48, 30)] { XCTAssertEqual(patch.neck[y * width + x], 0, "painted out at \(x), \(y)") }       // the face, above the mouth
         for (x, y) in [(48, 100), (20, 110), (5, 75), (90, 20)] { XCTAssertEqual(patch.neck[y * width + x], 0, "\(x), \(y)") } // the shirt, the hand, the room
         XCTAssertEqual(try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face])).neck, [])
+    }
+
+    /// A neck is not the colour of a cheek: it lies in shadow and has less blush. The patch says how the two differ,
+    /// brightness aside, so that what turns the cheeks into the mask's colour does not leave the neck greenish.
+    func testTheNecksHueIsMeasuredAgainstTheCheeks() throws {
+        let (plain, chance, _) = scene(shirt: blue)
+        var rgba = plain
+        let skin: [UInt8] = (0..<width * height).map { i in (40...56).contains(i % width) && (62..<92).contains(i / width) ? 255 : 0 }
+        let same = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, skin: skin, width: width, height: height, faces: [face])).neckHue
+        for got in [same.x, same.y, same.z] { XCTAssertEqual(got, 1, accuracy: 0.001) }   // drawn in the one colour
+        // darker and yellower under the chin: as bright as the cheeks, it has more red and far less blue than they
+        for y in 66..<92 { for x in 40...56 { rgba.replaceSubrange((y * width + x) * 4..<(y * width + x) * 4 + 3, with: [170, 140, 115]) } }
+        let patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, skin: skin, width: width, height: height, faces: [face]))
+        for (got, wanted) in zip([patch.neckHue.x, patch.neckHue.y, patch.neckHue.z], [1.094, 0.976, 0.807] as [Float]) { XCTAssertEqual(got, wanted, accuracy: 0.02) }
+        XCTAssertEqual(try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face])).neckHue, SIMD3(1, 1, 1))
     }
 
     func testTheHoleIsFilledWithRealPictureAndNeverWithSkin() throws {
