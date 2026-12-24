@@ -165,14 +165,14 @@ final class HairTests: XCTestCase {
         for (x, y) in [(22, 84), (20, 88), (24, 80)] { XCTAssertEqual(patch.cover[y * width + x], 0, "the collar at \(x), \(y)") }
     }
 
-    /// Hair that the people model is all but sure is a hood goes all the same, where the hair model is surer still and
-    /// nothing that is worn has its colour. A collar of the hair's colour stays, as long as the hair model leaves some
+    /// Hair that the people model is sure is a hood goes all the same, whichever model is the surer, where nothing that
+    /// is worn has anything like its colour. A collar of the hair's colour stays, as long as the hair model leaves some
     /// of it alone: then that colour is one the clothes have.
     func testACollarOfTheHairsColourStays() throws {
         var (rgba, chance, isHair) = scene(shirt: blue)
         var clothes = [UInt8](repeating: 0, count: width * height)
         for i in 0..<width * height where i / width >= 92 { clothes[i] = 255 }             // the shirt
-        for y in 48..<86 { for x in Array(28..<32) + Array(64..<69) where isHair[y * width + x] { clothes[y * width + x] = 225 } }
+        for y in 48..<86 { for x in Array(28..<32) + Array(64..<69) where isHair[y * width + x] { clothes[y * width + x] = x < 48 ? 225 : 255 } }   // less sure than the hair model on one side, surer on the other
         let hood = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, clothes: clothes, width: width, height: height, faces: [face]))
         XCTAssertEqual(isHair.indices.filter { isHair[$0] && hood.cover[$0] < 255 }.count, 0, "hair left uncovered")
         // a black collar beside the neck: the hair model takes the top of it for hair

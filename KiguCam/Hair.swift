@@ -108,9 +108,8 @@ struct HairPatch: Equatable {
             // Clothes stay, from the eyes down, where a collar or a hood comes up beside the chin and the cheeks. (On the
             // crown the people model now and then takes hair for something worn, and there the mask covers whatever is
             // left.) A cell that both models claim is clothes: a dark collar is what the hair model gets wrong, and
-            // there it is the less sure of the two. Unless it is at least as sure as the people model, and the cell
-            // plainly has the look of the hair on this head and of nothing that is worn: the people model takes drawn
-            // hair, a computer-made person's, for a hood.
+            // there it is the less sure of the two. Unless the cell plainly has the look of the hair on this head and
+            // of nothing that is worn: the people model takes drawn hair, a computer-made person's, for a hood.
             var worn = [Bool](repeating: false, count: count)
             if let clothes {
                 // the few colours most of some cells have: of coarse boxes of colour, the mean of each that holds one in fifty of them
@@ -141,10 +140,11 @@ struct HairPatch: Equatable {
                 let (hairLooks, clothesLooks) = (looks(of: hairy), looks(of: clothed))
                 for i in min(height, max(0, Int(cy.rounded(.up)))) * width..<count where clothes[i] >= 128 {
                     worn[i] = true
-                    guard chance[i] >= clothes[i], !hairLooks.isEmpty, !clothesLooks.isEmpty else { continue }
-                    // (plainly: well off every colour that is worn, and three times as near to one of the hair's)
+                    guard chance[i] >= 128, !hairLooks.isEmpty, !clothesLooks.isEmpty else { continue }
+                    // (plainly: well off every colour that is worn, further off still where the people model is the
+                    // surer of the two, and three times as near to one of the hair's)
                     let (toClothes, toHair) = (gap(colour(i), to: clothesLooks), gap(colour(i), to: hairLooks))
-                    worn[i] = toClothes <= 2 || toClothes <= 9 * toHair
+                    worn[i] = toClothes <= (chance[i] >= clothes[i] ? 2 : 9) || toClothes <= 9 * toHair
                 }
             }
             // Somebody's hair or head: not the room, and not their clothes.
