@@ -35,13 +35,17 @@ struct HairPatch: Equatable {
     /// - chance: how sure the hair model is of each cell, 0...255
     /// - person: how sure Apple's model for cutting people out of a picture is that somebody is in each cell, 0...255,
     ///   when it has run. Hair and a head are part of somebody: where nobody is, nothing is painted out.
+    /// - clothes: how sure the people model is that a cell shows clothes, 0...255, when it has run. Clothes are never
+    ///   painted out from the eyes down: a collar or a hood that comes up to the chin is neither hair nor head, whatever
+    ///   the hair model says.
     /// - faces: the faces that will wear a mask, in cells of the copy
     /// - before: in video, the patch made the last time
     ///
     /// Nil when nobody wears a mask.
-    init?(rgba: [UInt8], chance: [UInt8], person: [UInt8]? = nil, width: Int, height: Int, faces: [FacePoints], before: HairPatch? = nil) {
+    init?(rgba: [UInt8], chance: [UInt8], person: [UInt8]? = nil, clothes: [UInt8]? = nil, width: Int, height: Int, faces: [FacePoints], before: HairPatch? = nil) {
         let count = width * height
-        guard count > 0, rgba.count == count * 4, chance.count == count, person.map({ $0.count == count }) ?? true else { return nil }
+        guard count > 0, rgba.count == count * 4, chance.count == count, person.map({ $0.count == count }) ?? true,
+              clothes.map({ $0.count == count }) ?? true else { return nil }
 
         // brightness and two colour axes (Y'CbCr): cheap, and close enough to how different two colours look
         func colour(_ i: Int) -> SIMD3<Float> {
@@ -83,7 +87,10 @@ struct HairPatch: Equatable {
                     body = near
                 }
             }
-            func isSomebody(_ i: Int) -> Bool { body?[i] ?? true }
+            // Somebody's hair or head: not the room, and not their clothes. Clothes count from the eyes down, where a
+            // collar or a hood comes up beside the chin and the cheeks; on the crown the people model now and then takes
+            // hair for something worn, and there the mask covers whatever is left.
+            func isSomebody(_ i: Int) -> Bool { (body?[i] ?? true) && ((clothes?[i] ?? 0) < 128 || Double(i / width) < cy) }
 
             // The throat stays as it is, whatever the model makes of it: the mask stands on it, and it shows under every
             // mask. The shadow under a chin and a dark collar are half believed to be hair, and a neck with bites out

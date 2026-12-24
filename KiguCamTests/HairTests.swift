@@ -122,6 +122,27 @@ final class HairTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, person: missed, width: width, height: height, faces: [face])).cover, alone.cover)
     }
 
+    /// Clothes are never painted out. A black collar that comes up to the chin beside the throat, which the hair
+    /// model is sure is hair, stays where the people model calls it clothes; the hair above it still goes, also where
+    /// the people model takes the crown for something worn.
+    func testClothesAreNeverPaintedOut() throws {
+        var (rgba, chance, isHair) = scene(shirt: blue)
+        var clothes = [UInt8](repeating: 0, count: width * height)
+        for y in 60..<92 {
+            for x in Array(20..<40) + Array(57..<77) where !isHair[y * width + x] || y >= 66 {
+                rgba.replaceSubrange((y * width + x) * 4..<(y * width + x) * 4 + 3, with: black)
+                chance[y * width + x] = 230
+                clothes[y * width + x] = 255
+            }
+        }
+        for y in 20..<30 { for x in 30..<66 { clothes[y * width + x] = 255 } }            // the crown, taken for a hat
+        let alone = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face]))
+        XCTAssertEqual(alone.cover[80 * width + 24], 255)                                // the hair model alone takes the collar for hair
+        let patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, clothes: clothes, width: width, height: height, faces: [face]))
+        for (x, y) in [(24, 80), (72, 70), (22, 88), (74, 90)] { XCTAssertEqual(patch.cover[y * width + x], 0, "the collar at \(x), \(y)") }
+        for (x, y) in [(48, 24), (33, 50), (63, 50)] { XCTAssertEqual(patch.cover[y * width + x], 255, "the hair at \(x), \(y)") }
+    }
+
     func testTheHoleIsFilledWithRealPictureAndNeverWithSkin() throws {
         let (rgba, chance, _) = scene(shirt: blue)
         let patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face]))

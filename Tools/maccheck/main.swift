@@ -103,6 +103,22 @@ if let chance = HairModel.chance(of: CIImage(data: long)!, width: 128, height: 1
 } else {
     complain("hair: the model did not run")
 }
+// The model that knows clothes and skin, held to what the original says about the same photo (Tools/peoplemodel).
+let parted = [UInt8](try Data(contentsOf: photos.appendingPathComponent("long-people.bin")))
+clock = Date()
+if let parts = PeopleModel.parts(of: CIImage(data: long)!, width: 64, height: 64) {
+    let first = Int(Date().timeIntervalSince(clock) * 1000)
+    clock = Date()
+    _ = PeopleModel.parts(of: CIImage(data: long)!, width: 64, height: 64)
+    for (name, now, then) in [("clothes", parts.clothes, Array(parted[..<4096])), ("skin", parts.skin, Array(parted[4096...]))] {
+        let both = zip(now, then).filter { $0 > 127 && $1 > 127 }.count, either = zip(now, then).filter { $0 > 127 || $1 > 127 }.count
+        print("people model, \(name): \(both * 100 / max(either, 1))% the same area as the original (\(both) cells)")
+        if both * 100 < either * 90 || both < 300 { complain("\(name): the Core ML model does not say what the original says") }
+    }
+    print("people model: first answer \(first) ms, the next \(Int(Date().timeIntervalSince(clock) * 1000)) ms on this Mac")
+} else {
+    complain("people: the model did not run")
+}
 // The second look, at the head from near, must add to the first and not see hair elsewhere. (The hair in this photo is black.)
 if let picture = CIImage(data: long), let person = known["long"]?.first {
     let (w, h) = (96, Int((96 * picture.extent.height / picture.extent.width).rounded()))

@@ -44,6 +44,17 @@ final class KigurumiTests: XCTestCase {
         XCTAssertGreaterThan(Double(both), 0.9 * Double(either))
     }
 
+    /// The same for the model that knows clothes and skin (Tools/peoplemodel): clothes first, then skin, 64 by 64 each.
+    func testThePeopleModelSaysWhatTheOriginalSays() throws {
+        let said = [UInt8](try Data(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "long-people", withExtension: "bin"))))
+        let parts = try XCTUnwrap(PeopleModel.parts(of: XCTUnwrap(CIImage(data: photo("long"))), width: 64, height: 64))
+        for (name, now, then) in [("clothes", parts.clothes, Array(said[..<4096])), ("skin", parts.skin, Array(said[4096...]))] {
+            let both = zip(now, then).filter { $0 > 127 && $1 > 127 }.count, either = zip(now, then).filter { $0 > 127 || $1 > 127 }.count
+            XCTAssertGreaterThan(both, 300, name)
+            XCTAssertGreaterThan(Double(both), 0.9 * Double(either), name)
+        }
+    }
+
     /// Hair is painted out with the real picture beside it, which takes the kernel made by Tools/remap.
     func testTheKernelThatMovesThePictureIsThere() throws {
         let remap = try XCTUnwrap(Kigurumi.remap)

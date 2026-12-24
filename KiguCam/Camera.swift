@@ -39,7 +39,7 @@ final class Camera: NSObject {
         #if DEBUG
         if Self.testFrame != nil { state = .running; return }
         #endif
-        DispatchQueue.global(qos: .userInitiated).async { HairModel.getReady() }
+        DispatchQueue.global(qos: .userInitiated).async { HairModel.getReady(); PeopleModel.getReady() }
         guard await AVCaptureDevice.requestAccess(for: .video) else { state = .denied; return }
         state = await connect(position) ? .running : .unavailable
     }
