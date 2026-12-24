@@ -144,6 +144,18 @@ if let picture = CIImage(data: long), let person = known["long"]?.first {
         complain("hair: no second look")
     }
 }
+// What the models hand to the patch for this photo on this Mac (384 cells across, as for a still), for reading
+// off the Mac: they differ a little from the originals, and a rule can turn on that little.
+if let picture = CIImage(data: long), let person = known["long"]?.first {
+    let (w, h) = (384, Int((384 * picture.extent.height / picture.extent.width).rounded()))
+    let at = person.map { CGPoint(x: $0[0] * 384 / Double(picture.extent.width), y: $0[1] * 384 / Double(picture.extent.width)) }
+    let face = [FacePoints(leftEye: at[0], rightEye: at[1], nose: at[2], mouth: at[3], chin: at[4])]
+    let parts = PeopleModel.parts(of: picture, width: w, height: h, near: face)
+    for (name, cells) in [("chance", HairModel.chance(of: picture, width: w, height: h, near: face)), ("clothes", parts?.clothes), ("skin", parts?.skin),
+                          ("person", PersonModel.chance(of: picture, width: w, height: h, quick: false))] {
+        if let cells { try Data(cells).write(to: out.appendingPathComponent("mac-long-\(name)-\(w)x\(h).bin")) }
+    }
+}
 // The head is painted out with real picture from elsewhere, moved there by a small Core Image kernel (Tools/remap).
 print("moving the picture:", Kigurumi.remap.map { $0.isMetal ? "the Metal kernel" : "the kernel in the old language (the Metal one did not load)" } ?? "no kernel")
 if Kigurumi.remap == nil { complain("hair: no kernel to move the picture with, so what is painted over a head will be blurred") }
