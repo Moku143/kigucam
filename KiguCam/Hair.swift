@@ -144,7 +144,7 @@ struct HairPatch: Equatable {
                     // (plainly: well off every colour that is worn, further off still where the people model is the
                     // surer of the two, and three times as near to one of the hair's)
                     let (toClothes, toHair) = (gap(colour(i), to: clothesLooks), gap(colour(i), to: hairLooks))
-                    worn[i] = toClothes <= (chance[i] >= clothes[i] ? 2 : 9) || toClothes <= 9 * toHair
+                    worn[i] = toClothes <= (chance[i] >= clothes[i] ? 2 : 4) || toClothes <= 9 * toHair
                 }
             }
             // Somebody's hair or head: not the room, and not their clothes.
