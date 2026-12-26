@@ -1,0 +1,47 @@
+long file [900, 1200, 1] yaw 7 pitch 1 left eye 2%, right eye 2%, nose 6%, mouth 2%, chin 1%
+long-back-camera file [1200, 900, 6] yaw 7 pitch 1 left eye 2%, right eye 2%, nose 6%, mouth 2%, chin 1%
+long-selfie file [1200, 900, 5] yaw 6 pitch 0 left eye 2%, right eye 2%, nose 6%, mouth 2%, chin 1%
+long as video: furthest point 5%, angle 8_11.webp, worn, 526 ms a frame on this Mac
+long-turned file [900, 1200, 1] yaw -24 pitch 4 left eye 2%, right eye 1%, nose 3%, mouth 2%, chin 2%
+long-turned-back-camera file [1200, 900, 6] yaw -24 pitch 4 left eye 1%, right eye 1%, nose 3%, mouth 2%, chin 2%
+long-turned-selfie file [1200, 900, 5] yaw -24 pitch 4 left eye 2%, right eye 1%, nose 3%, mouth 2%, chin 2%
+long-turned as video: furthest point 4%, angle -30_11.webp, worn, 481 ms a frame on this Mac
+man file [1200, 1600, 1] yaw -36 pitch 10 left eye 2%, right eye 1%, nose 3%, mouth 2%, chin 1%
+man-back-camera file [1600, 1200, 6] yaw -36 pitch 10 left eye 2%, right eye 1%, nose 3%, mouth 2%, chin 4%
+man-selfie file [1600, 1200, 5] yaw -36 pitch 10 left eye 2%, right eye 1%, nose 3%, mouth 2%, chin 4%
+man as video: furthest point 4%, angle 30_11.webp, worn, 725 ms a frame on this Mac
+pair file [1600, 1200, 1] yaw -13 pitch 4 left eye 2%, right eye 1%, nose 5%, mouth 2%, chin 1%
+pair file [1600, 1200, 1] yaw 10 pitch 9 left eye 2%, right eye 2%, nose 6%, mouth 2%, chin 2%
+pair-back-camera file [1200, 1600, 6] yaw -13 pitch 4 left eye 2%, right eye 2%, nose 5%, mouth 2%, chin 1%
+pair-back-camera file [1200, 1600, 6] yaw 10 pitch 9 left eye 2%, right eye 2%, nose 6%, mouth 2%, chin 2%
+pair-selfie file [1200, 1600, 5] yaw -13 pitch 4 left eye 2%, right eye 2%, nose 5%, mouth 2%, chin 1%
+pair-selfie file [1200, 1600, 5] yaw 10 pitch 9 left eye 2%, right eye 3%, nose 6%, mouth 2%, chin 2%
+pair as video: furthest point 6%, angle -18_0.webp, worn, 812 ms a frame on this Mac
+pair as video: furthest point 5%, angle 18_11.webp, worn, 812 ms a frame on this Mac
+shelf file [900, 1200, 1] yaw 5 pitch -1 left eye 1%, right eye 2%, nose 4%, mouth 2%, chin 1%
+shelf-back-camera file [1200, 900, 6] yaw 5 pitch -1 left eye 2%, right eye 2%, nose 4%, mouth 2%, chin 1%
+shelf-selfie file [1200, 900, 5] yaw 5 pitch -2 left eye 1%, right eye 2%, nose 6%, mouth 2%, chin 1%
+shelf as video: furthest point 3%, angle 8_11.webp, worn, 601 ms a frame on this Mac
+window file [900, 1200, 1] yaw -19 pitch 2 left eye 2%, right eye 2%, nose 3%, mouth 2%, chin 1%
+window-back-camera file [1200, 900, 6] yaw -19 pitch 2 left eye 2%, right eye 1%, nose 3%, mouth 2%, chin 1%
+window-selfie file [1200, 900, 5] yaw -19 pitch 2 left eye 3%, right eye 2%, nose 5%, mouth 2%, chin 1%
+window as video: furthest point 4%, angle -18_11.webp, worn, 654 ms a frame on this Mac
+woman file [1200, 1600, 1] yaw 14 pitch -3 left eye 1%, right eye 2%, nose 6%, mouth 2%, chin 1%
+woman-back-camera file [1600, 1200, 6] yaw 14 pitch -4 left eye 2%, right eye 3%, nose 6%, mouth 2%, chin 1%
+woman-selfie file [1600, 1200, 5] yaw 14 pitch -4 left eye 2%, right eye 3%, nose 6%, mouth 2%, chin 1%
+woman as video: furthest point 5%, angle 18_11.webp, worn, 512 ms a frame on this Mac
+hair model: 99% the same area as the original, 0% mean gap, first answer 357 ms, the next 117 ms on this Mac
+people model, clothes: 98% the same area as the original (1569 cells)
+people model, skin: 99% the same area as the original (456 cells)
+people model: first answer 386 ms, the next 361 ms on this Mac
+hair model, second look from near: 977 cells of hair after the first look, 1086 after both; 28 of the 109 added ones are dark in the photo
+moving the picture: the Metal kernel
+moving the picture for testing: from the right [0, 255, 0], from below [0, 0, 255]
+long: faces in cells of the small copy (384 x 512): ["1816/1848 2371/1878 2149/2293 2081/2493 2046/2859"]
+long: hana at its own size hides 34% of the picture, the faces among it, 0 cells of it on the photo's edge
+long: duri at its own size hides 25% of the picture, the faces among it, 0 cells of it on the photo's edge
+long: dark cells where the hair is: 717 before, 35 after painting it out
+long: detail where the hair was 11.3, in the background beside it 9.3
+long-turned: faces in cells of the small copy (384 x 512): ["1152/1930 1630/1888 1325/2340 1404/2533 1478/2887"]
+long-turned: hana at its own size hides 33% of the picture, the faces among it, 0 cells of it on the photo's edge
+long-turned: duri at its own size hides 23% of the picture, the faces among it, 0 cells of it on the photo's edge
