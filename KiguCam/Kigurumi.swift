@@ -204,12 +204,14 @@ struct Kigurumi {
         var shapes: CIImage?
         for wearer in wearers where wearer.isWorn {
             guard let place = mask.place(on: wearer.points, mirrored: wearer.mirrored, size: size, keeping: wearer.view), let head = mask.picture(place.view) else { continue }
-            // (red, green and blue all say what alpha said, and nothing is see-through)
+            // (Red, green and blue all say what alpha said, and nothing is see-through. Cut to the head's own picture:
+            // a filter that makes nothing into something has no edge, and it carried the hair that touches the edge
+            // of that picture on to the edge of the photo, as a streak of hidden cells.)
             let shape = head.applyingFilter("CIColorMatrix", parameters: [
                 "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 1), "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 1),
                 "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 1), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
                 "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1),
-            ]).transformed(by: transform(place, head: head, photo: picture))
+            ]).cropped(to: head.extent).transformed(by: transform(place, head: head, photo: picture))
             shapes = shapes.map { shape.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: $0]) } ?? shape
         }
         guard let shapes else { return nil }

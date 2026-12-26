@@ -205,7 +205,8 @@ for name in ["long", "long-turned"] {
         }
         print("\(name): faces in cells of the small copy (\(w) x \(h)):", heads.map { [$0.leftEye, $0.rightEye, $0.nose, $0.mouth, $0.chin].map { "\(Int(($0.x * 10).rounded()))/\(Int(($0.y * 10).rounded()))" }.joined(separator: " ") })
         // What a mask hides, as the patch is told when that mask goes on (rows from the top, like the patch's cells):
-        // it must lie on the face, forehead and all, and nowhere near the top corners. Kept for reading off the Mac.
+        // it must lie on the face, forehead and all, and nowhere on the edge of the photo, where no mask reaches in
+        // these two (hair that touches the edge of a mask's own picture once ran on to there). Kept for reading off the Mac.
         for mask in Mask.all where mask.wornSize != nil || mask == Mask.all[0] {
             guard let hidden = Kigurumi.hidden(by: mask, on: kigurumi.faces.map { Wearer($0.points, $0.light) }, size: mask.ownSize, in: kigurumi.photo, side: 512), hidden.count == w * h else {
                 complain("\(name): nothing said about what \(mask.id) hides")
@@ -217,8 +218,9 @@ for name in ["long", "long-turned"] {
                 let (x, y) = (Double(face.leftEye.x + face.rightEye.x) / 2, Double(face.leftEye.y + face.rightEye.y) / 2)
                 return isHidden(x, y) && isHidden(x, y - 0.5 * Double(face.size))
             }
-            print("\(name): \(mask.id) at its own size hides \(hidden.filter { $0 >= 240 }.count * 100 / hidden.count)% of the picture, \(onFaces ? "the faces among it" : "but not the faces")")
-            if !onFaces || hidden[0] != 0 || hidden[w - 1] != 0 { complain("\(name): what \(mask.id) hides is not where the mask is") }
+            let onEdge = (0..<w).filter { hidden[$0] >= 128 || hidden[(h - 1) * w + $0] >= 128 }.count + (0..<h).filter { hidden[$0 * w] >= 128 || hidden[$0 * w + w - 1] >= 128 }.count
+            print("\(name): \(mask.id) at its own size hides \(hidden.filter { $0 >= 240 }.count * 100 / hidden.count)% of the picture, \(onFaces ? "the faces among it" : "but not the faces"), \(onEdge) cells of it on the photo's edge")
+            if !onFaces || onEdge > 0 { complain("\(name): what \(mask.id) hides is not where the mask is") }
         }
     }
     guard name == "long" else { continue }
