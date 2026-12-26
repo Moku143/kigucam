@@ -32,8 +32,6 @@ final class HairTests: XCTestCase {
     }
 
     private func wall(_ y: Int, _ striped: Bool) -> [UInt8] { striped && y % 12 < 6 ? pale : green }
-    private func colour(_ patch: HairPatch, _ x: Int, _ y: Int) -> [Int] { (0..<3).map { Int(patch.paint[(y * width + x) * 4 + $0]) } }
-    private func gap(_ a: [Int], _ b: [UInt8]) -> Int { zip(a, b).map { abs($0 - Int($1)) }.max()! }
     /// The colour of the place a cell takes its picture from.
     private func source(_ patch: HairPatch, _ rgba: [UInt8], _ x: Int, _ y: Int) -> [UInt8] {
         let from = (y + Int(patch.shift[y * width + x].y)) * width + x + Int(patch.shift[y * width + x].x)
@@ -47,8 +45,8 @@ final class HairTests: XCTestCase {
         for (x, y) in [(48, 40), (40, 44), (56, 50), (48, 33)] { XCTAssertEqual(patch.cover[y * width + x], 255, "the face at \(x), \(y)") }
         // background, the chin and the neck (the mask stands on them), the shirt
         for (x, y) in [(2, 2), (90, 60), (48, 62), (48, 75), (48, 115), (10, 120)] { XCTAssertEqual(patch.cover[y * width + x], 0, "\(x), \(y)") }
-        XCTAssertLessThan(gap(colour(patch, 33, 60), green), 30)                         // the soft guess for a strand beside the neck: background
-        XCTAssertLessThan(gap(colour(patch, 48, 22), green), 30)                         // and for the top of the head
+        XCTAssertEqual(source(patch, rgba, 33, 60), green)                               // a strand beside the neck shows background
+        XCTAssertEqual(source(patch, rgba, 48, 22), green)                               // and so does the top of the head
         XCTAssertEqual(patch.anchor, SIMD2(48, 44))
     }
 
@@ -223,54 +221,76 @@ final class HairTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face])).neckHue, SIMD3(1, 1, 1))
     }
 
+    /// A head as wide as the ellipse of the scene, less a margin: what a mask of that size hides of the picture.
+    private func masked(by rx: Double = 17, _ ry: Double = 21) -> [UInt8] {
+        (0..<width * height).map { i in pow((Double(i % width) - 48) / rx, 2) + pow((Double(i / width) - 44) / ry, 2) < 1 ? 255 : 0 }
+    }
+
     func testTheHoleIsFilledWithRealPictureAndNeverWithSkin() throws {
         let (rgba, chance, _) = scene(shirt: blue)
         let patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face]))
         // the strands beside the neck, the hair round the head and the face itself: all background, from outside the hole
         for (x, y) in [(33, 56), (33, 66), (33, 76), (63, 56), (63, 66), (63, 76), (48, 22), (30, 40), (66, 40), (48, 40), (40, 46)] {
             let i = y * width + x, from = i + Int(patch.shift[i].y) * width + Int(patch.shift[i].x)
-            XCTAssertEqual(patch.sharp[i], 255, "\(x), \(y)")
             XCTAssertNotEqual(from, i, "\(x), \(y) is its own place")
             XCTAssertLessThan(patch.cover[from], 128, "\(x), \(y) is filled from inside the hole")
             XCTAssertEqual(source(patch, rgba, x, y), green, "\(x), \(y)")
         }
         // and nothing moves where nothing is painted
-        for (x, y) in [(2, 2), (90, 60), (48, 62), (48, 115)] {
-            XCTAssertEqual(patch.shift[y * width + x], .zero)
-            XCTAssertEqual(patch.sharp[y * width + x], 255)
-            XCTAssertEqual(patch.tint[y * width + x], .zero)
-        }
-        // pieces of one and the same wall have nothing to fade into each other
-        XCTAssertLessThan(try XCTUnwrap(patch.tint.map { ($0 * $0).sum() }.max()), 1e-9)
+        for (x, y) in [(2, 2), (90, 60), (48, 62), (48, 115)] { XCTAssertEqual(patch.shift[y * width + x], .zero) }
+        // Whole pieces, each moved as it is: with no mask to hide any of it, one to the left of the head and one to the right.
+        let moves = Set(patch.shift.indices.filter { patch.cover[$0] >= 128 }.map { [patch.shift[$0].x, patch.shift[$0].y] })
+        XCTAssertEqual(moves.count, 2, "\(moves)")
+        XCTAssertEqual(Set(moves.map { $0[1] }), [0])
+        XCTAssertEqual(Set(moves.map { $0[0] > 0 }), [false, true])
     }
 
-    /// Where a piece of one brightness meets a piece of another, most of the step between them goes: each takes on
-    /// some of the other. Where two pieces go on into each other alike, nothing is added, and the pattern stays.
-    /// (A hole 12 cells wide: its left half takes its picture from 20 cells to the left, its right half from 20 to the right.)
-    func testPiecesFadeIntoEachOtherWhereTheyMeet() {
-        let (wide, high) = (80, 12)
-        let hole = (0..<wide * high).map { (34..<46).contains($0 % wide) }
-        let from: [Int32] = (0..<wide * high).map { i in
-            guard hole[i] else { return -1 }
-            return Int32(i % wide < 40 ? i - 20 : i + 20)
+    /// What a mask hides has only to be real picture. What shows round it is laid out with care: each piece goes no
+    /// further than it has to, so it shows what lies right beside it, and takes a margin of what the mask hides along.
+    func testOnlyWhatShowsRoundAMaskIsLaidOutInPieces() throws {
+        let (rgba, chance, _) = scene(shirt: blue)
+        let whole = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face]))
+        let patch = whole.hiding(masked())
+        XCTAssertEqual(try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face], hidden: masked())), patch)
+        XCTAssertEqual(patch.cover, whole.cover)
+        // the strand to the left of the neck, below the mask: from just beyond it, nearer than when the whole head had to move
+        let (strand, before) = (patch.shift[70 * width + 33], whole.shift[70 * width + 33])
+        XCTAssertEqual(strand.y, 0)
+        XCTAssertLessThan(strand.x, -6)                                                  // beyond its own edge (6 cells away), with something to spare
+        XCTAssertGreaterThan(strand.x, before.x + 4, "\(strand.x) against \(before.x)")
+        for y in 60..<84 { XCTAssertEqual(patch.shift[y * width + 33], strand, "row \(y)") }       // one piece, one move
+        XCTAssertEqual(source(patch, rgba, 33, 70), green)
+        // every cell of the hole is real picture from outside it, the hidden ones as well
+        for i in 0..<width * height where patch.cover[i] >= 128 {
+            let from = i + Int(patch.shift[i].y) * width + Int(patch.shift[i].x)
+            XCTAssertLessThan(patch.cover[from], 128, "\(i % width), \(i / width)")
+            XCTAssertNotEqual(Array(rgba[from * 4..<from * 4 + 3]), skin, "\(i % width), \(i / width)")
         }
-        func added(_ wall: (Int) -> [UInt8]) -> [SIMD3<Float>] {
-            let rgba: [UInt8] = (0..<wide * high).flatMap { wall($0 % wide) + [255] }
-            return HairPatch.faded(rgba, from, hole: hole, skin: [Bool](repeating: false, count: wide * high), wide, high, reach: 3)
-        }
-        func light(_ v: UInt8) -> Float { powf((Float(v) / 255 + 0.055) / 1.055, 2.4) }
+        // A strip of hair over the top of a small mask takes the wall from above it, which is nearer than the wall beside the head.
+        // (the hair begins at row 21 and the mask at row 27: with the margins, a dozen rows have to come from above)
+        let low = whole.hiding(masked(by: 17, 17))
+        let top = low.shift[23 * width + 48]
+        XCTAssertEqual(top.x, 0)
+        XCTAssertLessThan(top.y, -9)
+        XCTAssertGreaterThan(top.y, -18)
+        for x in 40...56 { XCTAssertEqual(low.shift[24 * width + x], top, "column \(x)") }
+        XCTAssertEqual(source(low, rgba, 48, 23), green)
+    }
 
-        // a wall that is a little lighter on the right: the two halves of the hole are of two brightnesses
-        let stepped = added { $0 < 40 ? self.green : self.lighter }
-        let before = light(lighter[1]) - light(green[1])
-        for y in 0..<high {
-            let after = before + stepped[y * wide + 40].y - stepped[y * wide + 39].y
-            XCTAssertLessThan(abs(after), before / 3, "row \(y)")
-            for x in [0, 33, 34, 45, 46, 79] { XCTAssertLessThan(abs(stepped[y * wide + x].y), 1e-6, "\(x), \(y)") }      // away from the meeting, nothing
+    /// Nobody's skin is copied: a hand held up beside the hair is stepped over.
+    func testAPieceStepsOverSkin() throws {
+        let (plain, chance, _) = scene(shirt: blue)
+        var (rgba, bare) = (plain, [UInt8](repeating: 0, count: width * height))
+        for y in 56..<80 {
+            for x in 14..<24 {
+                rgba.replaceSubrange((y * width + x) * 4..<(y * width + x) * 4 + 3, with: skin)
+                bare[y * width + x] = 255
+            }
         }
-        // a wall with a stripe every 10 cells: 20 cells on, either way, the stripes are the same
-        let striped = added { $0 % 10 < 5 ? self.green : self.lighter }
-        XCTAssertLessThan(striped.map { abs($0.y) }.max() ?? 1, 1e-6)
+        let patch = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, skin: bare, width: width, height: height, faces: [face], hidden: masked()))
+        let move = patch.shift[70 * width + 33]
+        XCTAssertLessThan(move.x, -19, "\(move)")                                        // past the hand, 10 to 19 cells away
+        for y in 60..<84 { XCTAssertEqual(source(patch, rgba, 33, y), green, "row \(y)") }
     }
 
     /// Whatever fills the hole is moved as it is: on a striped wall, every cell gets a stripe of its own row's colour.
@@ -291,16 +311,22 @@ final class HairTests: XCTestCase {
 
     func testVideoStaysWithWhatItDidTheLastTime() throws {
         let (rgba, chance, isHair) = scene(shirt: blue)
-        let first = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face]))
+        let first = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face], hidden: masked()))
         // nothing changes: the same places again
-        let again = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face], before: first))
+        let again = try XCTUnwrap(HairPatch(rgba: rgba, chance: chance, width: width, height: height, faces: [face], hidden: masked(), before: first))
         XCTAssertEqual(again.cover, first.cover)
         XCTAssertEqual(again.shift, first.shift)
-        // the light goes out: the places are laid out anew, for the picture as it is now
-        let dark = rgba.map { $0 / 3 }
-        let relaid = try XCTUnwrap(HairPatch(rgba: dark, chance: chance, width: width, height: height, faces: [face], before: first))
-        XCTAssertEqual(again.scene, first.scene)
-        XCTAssertNotEqual(relaid.scene, first.scene)
+        // The hair is drawn a cell wider the next time: the pieces keep their moves (they had something to spare), so
+        // the wall they show stays where it is. Laid out anew, they would have moved on by that cell.
+        var wider = chance
+        for y in 44...85 { for x in [27, 69] { wider[y * width + x] = 230 } }
+        let grown = try XCTUnwrap(HairPatch(rgba: rgba, chance: wider, width: width, height: height, faces: [face], hidden: masked(), before: first))
+        let fresh = try XCTUnwrap(HairPatch(rgba: rgba, chance: wider, width: width, height: height, faces: [face], hidden: masked()))
+        XCTAssertEqual(grown.cover, fresh.cover)
+        for (x, y) in [(33, 70), (63, 70), (30, 60), (66, 80)] {
+            XCTAssertEqual(grown.shift[y * width + x], first.shift[y * width + x], "\(x), \(y)")
+            XCTAssertNotEqual(fresh.shift[y * width + x], first.shift[y * width + x], "\(x), \(y)")
+        }
 
         // the strands are gone the next time (the model lost them): they stay covered once or twice more, fading
         let cut = scene(shirt: blue, strands: false)

@@ -7,24 +7,13 @@ struct HairPatch: Equatable {
     let width: Int, height: Int
     /// How much of each cell is painted over, 0...255: all of it on the head, fading out around it.
     let cover: [UInt8]
-    /// What is painted there. First choice: real picture from somewhere else, moved into its place as it is, neither
-    /// turned nor bent. Real background and clothes keep their sharpness and grain, which no guess has. For every cell,
-    /// how many cells across and down its picture comes from (not at all, outside the hole), and whether there is
-    /// such a place (255) or not (0).
-    let shift: [SIMD2<Float>]
-    let sharp: [UInt8]
-    /// What to add to the copied picture so that the pieces do not show as a patchwork: where two of them meet, each
-    /// fades into the other. On a sharp bookshelf a cut between pieces hardly shows; on a soft background or a wall
-    /// it shows as a crack. Red, green and blue, in linear light (1 = white).
-    let tint: [SIMD3<Float>]
+    /// What is painted there: real picture from beside the hole, or from above it, moved into its place as it is,
+    /// neither turned nor stretched nor softened. Real background and clothes keep their sharpness and grain, which no
+    /// guess has. For every cell, how many cells across and down its picture comes from (not at all, outside the hole).
+    private(set) var shift: [SIMD2<Float>]
     /// Where the biggest of the heads is: the point between its eyes, in cells. In video the patch is a few frames
     /// old when it is used, and is moved along by as much as this point has moved since.
     let anchor: SIMD2<Float>
-    /// What the whole picture looked like when the places were last laid out anew: the mean colour of each of 4 x 4
-    /// parts of it. While that still holds in video, the places stay.
-    let scene: [UInt8]
-    /// Where there is none, a soft guess, 4 bytes a cell like the photo: the colours around, carried inwards.
-    let paint: [UInt8]
     /// Where the wearers' own necks and chests show as bare skin, 0...255 a cell: what stays of them under a mask.
     /// There the picture is turned into the mask's skin colour. Empty when nothing told skin from the rest.
     let neck: [UInt8]
@@ -33,6 +22,11 @@ struct HairPatch: Equatable {
     /// shadow of a chin and has less blush than a cheek, so what turns the cheeks into the mask's colour would leave
     /// it greenish. 1, 1, 1 when no neck shows under a chin.
     let neckHue: SIMD3<Float>
+
+    /// What laying the pieces out again takes (`hiding`): real picture that is not for copying, and for every wearer
+    /// the middle between the eyes and the size of the face, in cells.
+    private let skin: [Bool]
+    private let heads: [SIMD3<Float>]
 
     private static let linear: [Float] = (0..<256).map {
         let c = Float($0) / 255
@@ -53,13 +47,16 @@ struct HairPatch: Equatable {
     ///   the hair model makes of it.
     /// - skin: how sure the people model is that a cell shows bare skin, 0...255, when it has run
     /// - faces: the faces that will wear a mask, in cells of the copy
+    /// - hidden: how much of each cell the masks will hide, 0...255, when that is known. What they hide only has to
+    ///   be painted out somehow; what shows round them is laid out with care (`places`).
     /// - before: in video, the patch made the last time
     ///
     /// Nil when nobody wears a mask.
-    init?(rgba: [UInt8], chance: [UInt8], person: [UInt8]? = nil, clothes: [UInt8]? = nil, skin bareSkin: [UInt8]? = nil, width: Int, height: Int, faces: [FacePoints], before: HairPatch? = nil) {
+    init?(rgba: [UInt8], chance: [UInt8], person: [UInt8]? = nil, clothes: [UInt8]? = nil, skin bareSkin: [UInt8]? = nil, width: Int, height: Int, faces: [FacePoints],
+          hidden: [UInt8]? = nil, before: HairPatch? = nil) {
         let count = width * height
         guard count > 0, rgba.count == count * 4, chance.count == count, person.map({ $0.count == count }) ?? true,
-              clothes.map({ $0.count == count }) ?? true, bareSkin.map({ $0.count == count }) ?? true else { return nil }
+              clothes.map({ $0.count == count }) ?? true, bareSkin.map({ $0.count == count }) ?? true, hidden.map({ $0.count == count }) ?? true else { return nil }
 
         // brightness and two colour axes (Y'CbCr): cheap, and close enough to how different two colours look
         func colour(_ i: Int) -> SIMD3<Float> {
@@ -77,6 +74,7 @@ struct HairPatch: Equatable {
         func light(_ i: Int) -> SIMD3<Float> { SIMD3(Self.linear[Int(rgba[i * 4])], Self.linear[Int(rgba[i * 4 + 1])], Self.linear[Int(rgba[i * 4 + 2])]) }
         var largest = 0.0
         var anchor = SIMD2<Float>(repeating: 0)
+        var heads: [SIMD3<Float>] = []
         for face in faces {
             let s = face.size
             guard s.isFinite, s >= 4, s < Double(width + height) else { continue }
@@ -240,6 +238,7 @@ struct HairPatch: Equatable {
             }
             head.forEach { isHair[$0] = true }
             if s > largest { (largest, anchor) = (s, SIMD2(Float(cx), Float(cy))) }
+            heads.append(SIMD3(Float(cx), Float(cy), Float(s)))
             for y in ys { for i in y * width + x0..<y * width + x1 where isNeck(i) { isSkin[i] = true } }
         }
         guard largest > 0 else { return nil }
@@ -264,9 +263,7 @@ struct HairPatch: Equatable {
         var cover = soft.indices.map { isHair[$0] ? 255 : UInt8(max(0, min(255, soft[$0] * 255 + 0.5))) }
         // Video: the model draws the edge of the hair a little differently every time. What was covered the last time
         // stays covered once or twice more: too much cover only fills in some more background, too little flickers.
-        // "Where it was" moves with the head. The places the cells took do not: the wall behind stays where it is
-        // when a head moves in front of it, so what stands in for the wall stays as well.
-        var stay: [Int32]?
+        // "Where it was" moves with the head.
         if let before, before.width == width, before.height == height {
             let moved = (anchor - before.anchor).rounded(.toNearestOrAwayFromZero), (dx, dy) = (Int(moved.x), Int(moved.y))
             for y in max(0, dy)..<min(height, height + dy) {
@@ -275,43 +272,169 @@ struct HairPatch: Equatable {
                     if before.cover[was] >= 147 { cover[i] = max(cover[i], UInt8(Int(before.cover[was]) * 5 / 8)) }
                 }
             }
-            stay = (0..<count).map { i -> Int32 in
-                guard before.cover[i] >= 128, before.sharp[i] > 0 else { return -1 }
-                return Int32(i + Int(before.shift[i].y) * width + Int(before.shift[i].x))
-            }
         }
-        // Another room, or the light switched on: then last time's places are no guide. (A shaking hand or a head
-        // that moves changes little about a sixteenth of the picture taken as a whole.)
-        var scene = [UInt8](repeating: 0, count: 48)
-        for part in 0..<16 {
-            let (xs, ys) = (part % 4 * width / 4..<(part % 4 + 1) * width / 4, part / 4 * height / 4..<(part / 4 + 1) * height / 4)
-            var sum = SIMD3<Int>(repeating: 0)
-            for y in ys { for x in xs { sum &+= SIMD3(Int(rgba[(y * width + x) * 4]), Int(rgba[(y * width + x) * 4 + 1]), Int(rgba[(y * width + x) * 4 + 2])) } }
-            for c in 0..<3 { scene[part * 3 + c] = UInt8(sum[c] / max(1, xs.count * ys.count)) }
-        }
-        if let before, stay != nil {
-            if zip(scene, before.scene).reduce(0, { $0 + abs(Int($1.0) - Int($1.1)) }) > 48 * 20 { stay = nil } else { scene = before.scene }
-        }
-        // The soft guess: everything not painted over carried inwards, skin only as a last resort.
-        let weight: [Float] = (0..<count).map { cover[$0] >= 128 ? 0 : isSkin[$0] ? 0.04 : 1 }
-        let paint = Self.filled(rgba, width, height, weight: weight)
-        // The real thing: for every cell that is mostly painted over, a place in the rest of the picture that fits there.
-        // Never skin: where hair hangs across the neck it is not known how much of it lies in front of the neck and
-        // how much beside it, and a neck that comes out a little slim is better than one with a lump on it.
-        let hole = cover.map { $0 >= 128 }
-        let from = Self.pieces(paint, width, height, hole: hole, skin: isSkin, unit: Float(largest), before: stay)
+        // Nobody's skin is for copying: not the wearers' necks, by where they are, and not what the people model sees of anybody.
+        if let bareSkin { for i in 0..<count where bareSkin[i] >= 128 { isSkin[i] = true } }
         self.width = width
         self.height = height
         self.cover = cover
-        self.paint = paint
         self.anchor = anchor
-        self.scene = scene
-        shift = (0..<count).map { i in
-            let q = Int(from[i])
-            return q < 0 ? .zero : SIMD2(Float(q % width - i % width), Float(q / width - i / width))
+        self.skin = isSkin
+        self.heads = heads
+        shift = Self.places(cover: cover, hidden: hidden, skin: isSkin, heads: heads, width, height, before: before)
+    }
+
+    /// The same patch for masks that hide other cells of it: the pieces are laid out again.
+    func hiding(_ hidden: [UInt8]) -> HairPatch {
+        var patch = self
+        if hidden.count == cover.count { patch.shift = Self.places(cover: cover, hidden: hidden, skin: skin, heads: heads, width, height, before: nil) }
+        return patch
+    }
+
+    /// Where the picture for every cell of the hole comes from: how many cells across and down.
+    ///
+    /// Nothing is guessed and nothing is softened: a cell of the hole shows real picture from close by, moved as it
+    /// is. (The hole was once filled the way textures are grown, cell by cell from whatever fitted best, with a soft
+    /// guess under it and the pieces faded into each other. On a patterned wall that came out as a blur.)
+    ///
+    /// What shows of the hole round the masks is laid out in pieces, each moved as a whole, so a shelf stays a shelf:
+    /// - A piece takes the picture from beside the hole, outwards on its own side of the head: what is behind a head
+    ///   is most like what is beside it. Or from above the hole, when that is clearly nearer, as for a strip of hair
+    ///   over the top of a mask. Never from below, where the shoulders are.
+    /// - It moves just far enough for all of it to land on real picture that is not skin, and a little further.
+    /// - A margin of what the mask hides goes with it, so a mask that has moved on a little shows the same piece and
+    ///   never the hair under it.
+    /// What the masks hide for sure only has to be real picture: each cell takes the nearest in its row.
+    ///
+    /// Video: a piece keeps the move it had the last time while that still lands on real picture. So the picture
+    /// behind a head stays where it is when the head moves, as a wall does, and does not flicker.
+    ///
+    /// - hidden: how much of each cell the masks hide, 0...255; nil when no mask is known, and then all of the hole shows
+    /// - skin: real picture that is not for copying
+    /// - heads: the middle between the eyes and the size of every wearer's face, in cells
+    static func places(cover: [UInt8], hidden: [UInt8]?, skin: [Bool], heads: [SIMD3<Float>], _ width: Int, _ height: Int, before: HairPatch?) -> [SIMD2<Float>] {
+        let count = width * height
+        var shift = [SIMD2<Float>](repeating: .zero, count: count)
+        guard count > 0, cover.count == count, skin.count == count, let unit = heads.map(\.z).max() else { return shift }
+        let hole = cover.map { $0 >= 128 }
+        // Which side of its head a cell of the hole is on: to the left (-1) or the right (1) of the middle of the nearest.
+        var side = [Int8](repeating: 1, count: count)
+        for i in 0..<count where hole[i] {
+            let (x, y) = (Float(i % width), Float(i / width))
+            var (middle, least) = (heads[0].x, Float.infinity)
+            for head in heads {
+                let far = (x - head.x) * (x - head.x) + (y - head.y) * (y - head.y)
+                if far < least { (middle, least) = (head.x, far) }
+            }
+            if x < middle { side[i] = -1 }
         }
-        sharp = (0..<count).map { hole[$0] && from[$0] < 0 ? 0 : 255 }       // what is not in the hole is its own place
-        tint = Self.faded(rgba, from, hole: hole, skin: isSkin, width, height, reach: max(1, Int((0.15 * largest).rounded())))
+        // How many cells of hole there are from a cell to the edge of the hole, itself counted: outwards along its row,
+        // and up its column. Moved that far, the cell is the first real one.
+        var out = [Int32](repeating: 0, count: count), up = out
+        for y in 0..<height {
+            var run: Int32 = 0
+            for i in y * width..<(y + 1) * width {
+                run = hole[i] ? run + 1 : 0
+                if side[i] < 0 { out[i] = run }
+            }
+            run = 0
+            for i in (y * width..<(y + 1) * width).reversed() {
+                run = hole[i] ? run + 1 : 0
+                if side[i] > 0 { out[i] = run }
+            }
+        }
+        for i in 0..<count where hole[i] {
+            up[i] = i >= width ? up[i - width] + 1 : 1
+            shift[i] = SIMD2(Float(side[i]) * Float(out[i]), 0)
+        }
+        // What shows: the hole where no mask hides it, and a little way in from the masks' edges (a mask's own edge is
+        // soft, and it is a few frames on by the time the patch is used).
+        var deep = [Int32](repeating: 0, count: count)                   // how many cells it is to the nearest cell that no mask hides
+        if let hidden, hidden.count == count {
+            for i in 0..<count where hidden[i] >= 240 { deep[i] = Int32(width + height) }
+            for i in 0..<count where deep[i] > 0 {
+                let (x, y) = (i % width, i / width)
+                if x > 0 { deep[i] = min(deep[i], deep[i - 1] + 1) }
+                if y > 0 {
+                    deep[i] = min(deep[i], deep[i - width] + 1)
+                    if x > 0 { deep[i] = min(deep[i], deep[i - width - 1] + 1) }
+                    if x < width - 1 { deep[i] = min(deep[i], deep[i - width + 1] + 1) }
+                }
+            }
+            for i in (0..<count).reversed() where deep[i] > 0 {
+                let (x, y) = (i % width, i / width)
+                if x < width - 1 { deep[i] = min(deep[i], deep[i + 1] + 1) }
+                if y < height - 1 {
+                    deep[i] = min(deep[i], deep[i + width] + 1)
+                    if x < width - 1 { deep[i] = min(deep[i], deep[i + width + 1] + 1) }
+                    if x > 0 { deep[i] = min(deep[i], deep[i + width - 1] + 1) }
+                }
+            }
+        }
+        let inFrom = max(1, Int32((0.06 * unit).rounded()))
+        // Which way out is nearer for a cell that shows: up (0), which is a little dearer, or sideways (-1, 1). 2: it does not show.
+        var way = [Int8](repeating: 2, count: count)
+        for i in 0..<count where hole[i] && deep[i] <= inFrom { way[i] = 13 * up[i] < 10 * out[i] ? 0 : side[i] }
+
+        let margin = max(2, Int((0.08 * unit).rounded())), spare = max(2, Int32((0.06 * unit).rounded()))
+        var taken = [Bool](repeating: false, count: count)               // the cells that have their move
+        var seen = [Bool](repeating: false, count: count)                // the cells whose piece has been looked at
+        for pass in [0, -1, 1] as [Int8] {
+            for start in 0..<count where way[start] == pass && !seen[start] {
+                seen[start] = true
+                let region = [start] + spread(&seen, from: [start], steps: .max, 0..<width, 0..<height, width) { way[$0] == pass }
+                var piece = region.filter { !taken[$0] }
+                piece.forEach { taken[$0] = true }
+                piece += spread(&taken, from: region, steps: margin, 0..<width, 0..<height, width) { hole[$0] && (pass == 0 || side[$0] == pass) }
+                guard !piece.isEmpty else { continue }
+                let reach = pass == 0 ? up : out
+                let need = piece.reduce(Int32(1)) { max($0, reach[$1]) }
+                func fits(_ move: Int32) -> Bool {
+                    for i in piece {
+                        let (x, y) = (i % width + Int(pass) * Int(move), i / width - (pass == 0 ? Int(move) : 0))
+                        if y < 0 { return false }                         // above the picture there is nothing to take
+                        guard x >= 0, x < width else { continue }         // (beside it, its edge goes on)
+                        if hole[y * width + x] || skin[y * width + x] { return false }
+                    }
+                    return true
+                }
+                // (up: no further than the top of a head is from its side. What is nearer the top than the side is no
+                // further from it; a cell under a chin, with the whole head above it, is.)
+                let most = pass == 0 ? Int32(0.8 * unit) : Int32(width)
+                var move: Int32?
+                // Video: the move most of the piece had the last time, while it still does and is not far more than it takes.
+                if let before, before.width == width, before.height == height {
+                    var votes: [Int32: Int] = [:]
+                    for i in piece where before.cover[i] >= 128 {
+                        let was = before.shift[i]
+                        if pass == 0 ? was.x == 0 && was.y < 0 : was.y == 0 && was.x * Float(pass) > 0 { votes[Int32(abs(was.x + was.y)), default: 0] += 1 }
+                    }
+                    if let old = votes.max(by: { $0.value < $1.value })?.key, old >= need, old <= 2 * (need + spare), old <= most, fits(old) { move = old }
+                }
+                if move == nil {
+                    // far enough, and a little to spare: the edge of the hole is not where it was the next time
+                    var far = need + spare
+                    while far <= most, !fits(far) { far += 1 }
+                    if far > most {
+                        far = need
+                        while far < need + spare, far <= most, !fits(far) { far += 1 }
+                    }
+                    if far <= most, fits(far) { move = far }
+                }
+                guard let move else {
+                    guard pass == 0 else { continue }                     // (nowhere sideways: each cell keeps the nearest in its row)
+                    // too far up, or under a chin: sideways after all
+                    piece.forEach { taken[$0] = false }
+                    for i in region {
+                        way[i] = side[i]
+                        seen[i] = false
+                    }
+                    continue
+                }
+                for i in piece { shift[i] = pass == 0 ? SIMD2(0, -Float(move)) : SIMD2(Float(pass) * Float(move), 0) }
+            }
+        }
+        return shift
     }
 
     private static func spread(_ taken: inout [Bool], from front: [Int], steps: Int, _ xs: Range<Int>, _ ys: Range<Int>, _ width: Int, where may: (Int) -> Bool) -> [Int] {
@@ -334,261 +457,6 @@ struct HairPatch: Equatable {
             step += 1
         }
         return all
-    }
-
-    /// The small picture at one size, for `pieces`.
-    private struct Level {
-        let width: Int, height: Int
-        var colour: [Int32]                                               // 3 a cell
-        var hole: [Bool], skin: [Bool]
-
-        /// The same at half the size. What is partly hole is hole: only what is real all through counts as real.
-        var halved: Level {
-            let (w, h) = ((width + 1) / 2, (height + 1) / 2)
-            var half = Level(width: w, height: h, colour: [Int32](repeating: 0, count: w * h * 3), hole: [Bool](repeating: false, count: w * h), skin: [Bool](repeating: false, count: w * h))
-            for y in 0..<h {
-                for x in 0..<w {
-                    var (sum, n) = (SIMD3<Int32>(repeating: 0), Int32(0))
-                    let o = y * w + x
-                    for i in [0, 1, width, width + 1].map({ 2 * y * width + 2 * x + $0 }) where i / width < height && i % width >= 2 * x {
-                        sum &+= SIMD3(colour[i * 3], colour[i * 3 + 1], colour[i * 3 + 2])
-                        n += 1
-                        if hole[i] { half.hole[o] = true }
-                        if skin[i] { half.skin[o] = true }
-                    }
-                    for c in 0..<3 { half.colour[o * 3 + c] = sum[c] / max(n, 1) }
-                }
-            }
-            return half
-        }
-    }
-
-    /// For every cell of the hole, the number of a cell in the rest of the picture to take its place: the hole is
-    /// filled with whole pieces of the real picture, each moved as it is. -1 for every other cell, and where nothing
-    /// can be found.
-    ///
-    /// Nothing is mirrored, stretched or bent, so a shelf stays straight and a clock is not drawn twice beside itself.
-    /// The hole is filled from its edge inwards, cell by cell, the way textures are grown (Efros and Leung 1999,
-    /// Ashikhmin 2001): a cell takes the place whose surroundings look most like what already lies round the cell,
-    /// and if it can, the place next to the one its neighbour took, so the pieces get big. First on a very small copy
-    /// of the picture, where the whole hole is a few cells wide, then on larger and larger ones, which only have to
-    /// set the small answer right.
-    ///
-    /// - picture: 4 bytes a cell
-    /// - skin: real picture that is not for copying, and not for judging a place by: the neck beside the hole
-    /// - unit: the size of a face, in cells
-    /// - before: in video, the answer for the frame before, to stay with where it still fits
-    private static func pieces(_ picture: [UInt8], _ width: Int, _ height: Int, hole: [Bool], skin: [Bool], unit: Float, before: [Int32]?) -> [Int32] {
-        let reach = 3                                                     // a cell is judged by the 7 x 7 cells round it
-        // What a place costs besides how badly it fits, counted like the fit: in squared steps of colour (of 255).
-        let (tollAcross, tollDown): (Float, Float) = (40, 160)            // being one face away: sideways or above, and below (the shoulders)
-        let apart: Float = 100                                            // every neighbour whose place is not next to it
-        let missing: Float = 100                                          // having nothing round it to go by
-        let (tight, thick, plain): (Float, Float, Float) = (2000, 0.25, 60) // lying nearer the hole than a quarter of a face, where there is pattern
-        let loyal: Float = 300                                            // (off) for the place it had the last time, in video
-        let slow: Int32 = 3
-        let climbs = 2                                                    // looks round the best place for a better one
-        var levels = [Level(width: width, height: height, colour: (0..<width * height * 3).map { Int32(picture[$0 / 3 * 4 + $0 % 3]) }, hole: hole, skin: skin)]
-        // Video: while most of the hole can keep the places it had, nothing is laid out anew. The cells keep them,
-        // and the few that cannot (the head has moved over them) join their neighbours. Laid out anew every time,
-        // the filling would be a different one every time, and flicker.
-        var kept = 0
-        if let before { kept = (0..<width * height).filter { hole[$0] && before[$0] >= 0 && !hole[Int(before[$0])] }.count }
-        let isSettled = kept * 10 >= hole.filter { $0 }.count * 7
-        while !isSettled, let last = levels.last, min(last.width, last.height) >= 48, levels.count < 5 { levels.append(last.halved) }
-
-        var from: [Int32] = []                                            // the answer at the size before
-        var (fromWidth, fromHeight) = (0, 0)
-        for (depth, level) in levels.enumerated().reversed() {
-            let (w, h) = (level.width, level.height), count = w * h
-            let size = max(1, unit / Float(1 << depth))                   // a face, in cells of this size
-            // In which order: from the edge of the hole inwards, and from the sides three times as fast as from above
-            // and below. What lies behind a head is most like what lies beside it; below are the shoulders.
-            var far = (0..<count).map { !level.hole[$0] && !level.skin[$0] ? Int32(0) : Int32.max / 2 }
-            for i in 0..<count where far[i] > 0 {
-                let (x, y) = (i % w, i / w)
-                if x > 0 { far[i] = min(far[i], far[i - 1] + 1) }
-                if y > 0 { far[i] = min(far[i], far[i - w] + slow) }
-            }
-            for i in (0..<count).reversed() where far[i] > 0 {
-                let (x, y) = (i % w, i / w)
-                if x < w - 1 { far[i] = min(far[i], far[i + 1] + 1) }
-                if y < h - 1 { far[i] = min(far[i], far[i + w] + slow) }
-            }
-            let order = (0..<count).filter { level.hole[$0] && far[$0] < Int32.max / 2 }.sorted { far[$0] != far[$1] ? far[$0] < far[$1] : $0 < $1 }
-            if order.isEmpty { continue }
-            // How far every real cell lies from the hole. A place right beside the hole serves one cell and no more:
-            // the next cell inwards would need the place beside it, which is hole. Copied from there, the edge of the
-            // hole is smeared across it. A place well away serves a whole piece, so such places are preferred.
-            var room = level.hole.map { $0 ? Int32(0) : Int32.max / 2 }
-            for i in 0..<count where room[i] > 0 {
-                if i % w > 0 { room[i] = min(room[i], room[i - 1] + 1) }
-                if i >= w { room[i] = min(room[i], room[i - w] + 1) }
-            }
-            for i in (0..<count).reversed() where room[i] > 0 {
-                if i % w < w - 1 { room[i] = min(room[i], room[i + 1] + 1) }
-                if i < count - w { room[i] = min(room[i], room[i + w] + 1) }
-            }
-            let enough = max(2, thick * size)
-            // For every cell of the hole, how many cells it is to the first real one on either side in its row, and above it.
-            var (toLeft, toRight, toTop) = ([Int32](repeating: 0, count: count), [Int32](repeating: 0, count: count), [Int32](repeating: 0, count: count))
-            for i in 0..<count where level.hole[i] {
-                toLeft[i] = i % w > 0 ? toLeft[i - 1] + 1 : Int32(w)
-                toTop[i] = i >= w ? toTop[i - w] + 1 : Int32(h)
-            }
-            for i in (0..<count).reversed() where level.hole[i] { toRight[i] = i % w < w - 1 ? toRight[i + 1] + 1 : Int32(w) }
-            let steps = [0, Int(enough / 2), Int(enough), Int(2 * enough)]
-
-            var colour = level.colour                                     // filled in as it goes
-            var isThere = level.hole.map { !$0 }
-            var took = [Int32](repeating: -1, count: count)
-            let (across, down) = (tollAcross / size, tollDown / size)
-            level.colour.withUnsafeBufferPointer { real in
-                colour.withUnsafeMutableBufferPointer { colour in
-                    for c in order {
-                        let (x, y) = (c % w, c / w)
-                        var (best, least) = (-1, Float.infinity)
-                        // How much goes on round this cell. On a plain wall the nearest place is the best one, and a
-                        // smear cannot be seen; a pattern or an edge has to come in whole pieces from further away.
-                        var (mean, square, seen) = (SIMD3<Float>(repeating: 0), Float(0), Float(0))
-                        for dy in -reach...reach where y + dy >= 0 && y + dy < h {
-                            for dx in -reach...reach where x + dx >= 0 && x + dx < w {
-                                let t = c + dy * w + dx
-                                guard isThere[t], !level.skin[t] else { continue }
-                                let v = SIMD3(Float(colour[t * 3]), Float(colour[t * 3 + 1]), Float(colour[t * 3 + 2]))
-                                mean += v
-                                square += (v * v).sum()
-                                seen += 1
-                            }
-                        }
-                        let rough = seen > 0 ? max(0, square / seen - (mean * mean).sum() / (seen * seen)) / 3 : 0
-                        let narrow = tight * min(1, rough / plain)
-                        // How well the place q would do here: how much its surroundings differ from what lies round
-                        // this cell so far, plus what a far place and a break with the neighbours cost.
-                        func take(_ qx: Int, _ qy: Int, bonus: Float = 0) {
-                            guard qx >= 0, qx < w, qy >= 0, qy < h else { return }
-                            let q = qy * w + qx
-                            guard q != best, !level.hole[q], !level.skin[q] else { return }
-                            var cost = across * Float(abs(qx - x)) + (qy < y ? across : down) * Float(abs(qy - y)) + narrow * max(0, 1 - Float(room[q]) / enough) - bonus
-                            guard cost < least else { return }
-                            var (sum, n, lost) = (Int32(0), Int32(0), Int32(0))
-                            for dy in -reach...reach where y + dy >= 0 && y + dy < h {
-                                for dx in -reach...reach where x + dx >= 0 && x + dx < w {
-                                    let t = c + dy * w + dx
-                                    guard isThere[t], !level.skin[t] else { continue }                  // skin beside the hole is not there to be matched
-                                    let (sx, sy) = (qx + dx, qy + dy)
-                                    guard sx >= 0, sx < w, sy >= 0, sy < h, !level.hole[sy * w + sx] else { lost += 1; continue }
-                                    n += 1
-                                    let (a, b) = (t * 3, (sy * w + sx) * 3)
-                                    let (d0, d1, d2) = (colour[a] - real[b], colour[a + 1] - real[b + 1], colour[a + 2] - real[b + 2])
-                                    sum += d0 * d0 + d1 * d1 + d2 * d2
-                                }
-                            }
-                            if n > 0 { cost += Float(sum) / Float(3 * n) }
-                            cost += missing * Float(lost) / Float(max(1, n + lost))       // little to go by is no good sign
-                            for (dx, dy) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] where x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h {
-                                let near = Int(took[c + dy * w + dx])
-                                if near >= 0, near - (dy * w + dx) != q { cost += apart }
-                            }
-                            if cost < least { (best, least) = (q, cost) }
-                        }
-                        // the place next to the one a neighbour took
-                        for (dx, dy) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] where x + dx >= 0 && x + dx < w && y + dy >= 0 && y + dy < h {
-                            let near = Int(took[c + dy * w + dx])
-                            if near >= 0 { take(near % w - dx, near / w - dy) }
-                        }
-                        // Video: the place it had the last time. While the hole as a whole keeps its places, a cell
-                        // keeps its own without asking: if one gave way to a better fit, its neighbours would no longer
-                        // fit it, and the whole piece would give way after it, time and again.
-                        if depth == 0, let q = before?[c], q >= 0 {
-                            if isSettled, !level.hole[Int(q)], !level.skin[Int(q)] {
-                                took[c] = q
-                                isThere[c] = true
-                                for k in 0..<3 { colour[c * 3 + k] = real[Int(q) * 3 + k] }
-                                continue
-                            }
-                            take(Int(q) % w, Int(q) / w, bonus: loyal)
-                        }
-                        // straight across from the nearest real picture on either side
-                        for more in steps {
-                            take(x - Int(toLeft[c]) - more, y)
-                            take(x + Int(toRight[c]) + more, y)
-                        }
-                        // and straight down from well above the hole: a curtain or a door frame goes on downwards
-                        // (never up from below, where the shoulders are)
-                        for more in steps.suffix(2) { take(x, y - Int(toTop[c]) - more) }
-                        if from.isEmpty {
-                            // the smallest size: any place at all
-                            if !isSettled { for q in 0..<count where !level.hole[q] { take(q % w, q / w) } }
-                        } else {
-                            // the place found at the size before, give or take a cell
-                            let q = Int(from[min(y / 2, fromHeight - 1) * fromWidth + min(x / 2, fromWidth - 1)])
-                            if q >= 0 {
-                                let (qx, qy) = (2 * (q % fromWidth) + x % 2, 2 * (q / fromWidth) + y % 2)
-                                for dy in -1...1 { for dx in -1...1 { take(qx + dx, qy + dy) } }
-                            }
-                        }
-                        if best < 0 {
-                            // nothing so far: the nearest place in the same row, then in the same column
-                            for by in [1, w] {
-                                var step = 1
-                                while best < 0, step < max(w, h) {
-                                    for q in [c - step * by, c + step * by] where q >= 0 && q < count && (by == w || q / w == y) { take(q % w, q / w) }
-                                    step += 1
-                                }
-                            }
-                        }
-                        guard best >= 0 else { continue }
-                        // and a look round the best place: one cell further may fit better still (a slanting line does
-                        // not go on straight across)
-                        for _ in 0..<climbs {
-                            let (bx, by) = (best % w, best / w)
-                            take(bx - 1, by); take(bx + 1, by); take(bx, by - 1); take(bx, by + 1)
-                            if best == by * w + bx { break }
-                        }
-                        took[c] = Int32(best)
-                        isThere[c] = true
-                        for k in 0..<3 { colour[c * 3 + k] = real[best * 3 + k] }
-                    }
-                }
-            }
-            (from, fromWidth, fromHeight) = (took, w, h)
-        }
-        guard fromWidth == width, fromHeight == height else { return [Int32](repeating: -1, count: width * height) }
-        return from
-    }
-
-    /// Where pieces meet. Every cell of the hole up to `reach` cells away says what would lie here if its own piece
-    /// went on this far; the average of what they say, less what does lie here, is the answer. Inside a piece that
-    /// is nothing at all, and where two pieces go on into each other alike (the folds of a curtain) as well; where
-    /// they differ, each fades into the other over that distance.
-    static func faded(_ picture: [UInt8], _ from: [Int32], hole: [Bool], skin: [Bool], _ width: Int, _ height: Int, reach: Int) -> [SIMD3<Float>] {
-        let count = width * height
-        func light(_ i: Int) -> SIMD3<Float> { SIMD3(linear[Int(picture[i * 4])], linear[Int(picture[i * 4 + 1])], linear[Int(picture[i * 4 + 2])]) }
-        let step = reach > 6 ? 2 : 1                                         // a photo's cells are many: every other one says enough
-        let most: Float = 0.1                                                 // a bigger difference than this is the edge of something, and stays
-        var tint = [SIMD3<Float>](repeating: .zero, count: count)
-        for c in 0..<count where hole[c] && from[c] >= 0 {
-            let (x, y) = (c % width, c / width)
-            var (sum, said) = (SIMD3<Float>(repeating: 0), Float(0))
-            for dy in stride(from: -reach, through: reach, by: step) where y + dy >= 0 && y + dy < height {
-                for dx in stride(from: -reach, through: reach, by: step) where x + dx >= 0 && x + dx < width {
-                    let near = c + dy * width + dx
-                    guard hole[near], from[near] >= 0 else { continue }
-                    // The place this cell would have, had it moved as that one did. Where there is no picture
-                    // (a piece taken from right beside the hole cannot go on into it): what that cell itself shows.
-                    let (qx, qy) = (Int(from[near]) % width - dx, Int(from[near]) / width - dy)
-                    let isReal = qx >= 0 && qx < width && qy >= 0 && qy < height && !hole[qy * width + qx] && !skin[qy * width + qx]
-                    sum += light(isReal ? qy * width + qx : Int(from[near]))
-                    said += 1
-                }
-            }
-            guard said > 0 else { continue }
-            let more = sum / said - light(Int(from[c]))
-            let big = max(abs(more.x), abs(more.y), abs(more.z)) / most
-            tint[c] = more / (1 + big * big)
-        }
-        return tint
     }
 
     /// Soft edges: every cell becomes the average of the cells up to `reach` away, sideways and then up and down, twice.
@@ -614,82 +482,5 @@ struct HairPatch: Equatable {
             }
         }
         return now
-    }
-
-    /// Fills the cells of weight 0 from the cells around them: nearby ones first, and where there are none nearby,
-    /// from further and further away (the picture is halved again and again, and the gaps are read from the smaller ones).
-    private static func filled(_ rgba: [UInt8], _ width: Int, _ height: Int, weight: [Float]) -> [UInt8] {
-        struct Level { let width: Int, height: Int; var cells: [Float] }   // colour times weight, and weight
-        // Hair hangs down, so what is behind it is more like what is beside it than what is above or below it:
-        // three cells side by side count as one, which makes "beside" three times as near.
-        let wide = 3
-        var first = Level(width: (width + wide - 1) / wide, height: height, cells: [])
-        first.cells = [Float](repeating: 0, count: first.width * height * 4)
-        first.cells.withUnsafeMutableBufferPointer { cells in
-            for y in 0..<height {
-                for x in 0..<width {
-                    let i = y * width + x, to = (y * first.width + x / wide) * 4, w = weight[i] / Float(wide)
-                    guard w > 0 else { continue }
-                    for c in 0..<3 { cells[to + c] += Float(rgba[i * 4 + c]) * w }
-                    cells[to + 3] += w
-                }
-            }
-        }
-        var levels = [first]
-        while let last = levels.last, last.width > 1 || last.height > 1 {
-            var half = Level(width: (last.width + 1) / 2, height: (last.height + 1) / 2, cells: [])
-            half.cells = [Float](repeating: 0, count: half.width * half.height * 4)
-            last.cells.withUnsafeBufferPointer { from in
-                half.cells.withUnsafeMutableBufferPointer { to in
-                    for y in 0..<last.height {
-                        for x in 0..<last.width {
-                            let (i, o) = ((y * last.width + x) * 4, ((y / 2) * half.width + x / 2) * 4)
-                            for c in 0..<4 { to[o + c] += from[i + c] / 4 }
-                        }
-                    }
-                }
-            }
-            levels.append(half)
-        }
-
-        var below: [Float] = []                                          // the answer so far, one size smaller
-        var (belowWidth, belowHeight) = (1, 1)
-        for level in levels.reversed() {
-            var now = [Float](repeating: 0, count: level.width * level.height * 3)
-            let isSmallest = below.isEmpty                                // the smallest picture has nothing further to ask
-            if isSmallest { below = [0, 0, 0] }
-            level.cells.withUnsafeBufferPointer { cells in
-                below.withUnsafeBufferPointer { below in
-                    now.withUnsafeMutableBufferPointer { now in
-                        for y in 0..<level.height {
-                            let fy = max(0, Float(y) / 2 - 0.25), y0 = min(Int(fy), belowHeight - 1), y1 = min(y0 + 1, belowHeight - 1), ty = fy - Float(y0)
-                            for x in 0..<level.width {
-                                let fx = max(0, Float(x) / 2 - 0.25), x0 = min(Int(fx), belowWidth - 1), x1 = min(x0 + 1, belowWidth - 1), tx = fx - Float(x0)
-                                let i = (y * level.width + x) * 4, w = cells[i + 3]
-                                let own = isSmallest ? 1 : min(1, w * 6)         // a little of the real thing nearby beats a guess from far away
-                                for c in 0..<3 {
-                                    let top = below[(y0 * belowWidth + x0) * 3 + c] * (1 - tx) + below[(y0 * belowWidth + x1) * 3 + c] * tx
-                                    let bottom = below[(y1 * belowWidth + x0) * 3 + c] * (1 - tx) + below[(y1 * belowWidth + x1) * 3 + c] * tx
-                                    let far = top * (1 - ty) + bottom * ty
-                                    now[(y * level.width + x) * 3 + c] = w > 0 ? cells[i + c] / w * own + far * (1 - own) : far
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            (below, belowWidth, belowHeight) = (now, level.width, level.height)
-        }
-        var paint = rgba
-        for y in 0..<height {
-            for x in 0..<width where weight[y * width + x] == 0 {
-                let fx = max(0, (Float(x) + 0.5) / Float(wide) - 0.5), x0 = min(Int(fx), belowWidth - 1), x1 = min(x0 + 1, belowWidth - 1), tx = fx - Float(x0)
-                for c in 0..<3 {
-                    let v = below[(y * belowWidth + x0) * 3 + c] * (1 - tx) + below[(y * belowWidth + x1) * 3 + c] * tx
-                    paint[(y * width + x) * 4 + c] = UInt8(max(0, min(255, v + 0.5)))
-                }
-            }
-        }
-        return paint
     }
 }

@@ -198,18 +198,19 @@ final class HairWatch {
 
     /// - rgba: a small copy of the picture, 4 bytes a cell
     /// - faces: the faces that wear a mask, in cells of the copy
-    func patch(of picture: CIImage, rgba: [UInt8], width: Int, height: Int, faces: [FacePoints]) -> HairPatch? {
+    /// - hidden: what the masks hide of the copy (`HairPatch`), asked for only when a new patch is begun
+    func patch(of picture: CIImage, rgba: [UInt8], width: Int, height: Int, faces: [FacePoints], hidden: () -> [UInt8]? = { nil }) -> HairPatch? {
         lock.lock()
         defer { lock.unlock() }
         if !isBusy {
             isBusy = true
-            let before = latest?.patch
+            let before = latest?.patch, hidden = hidden()
             queue.async { [self] in
                 let chance = HairModel.chance(of: picture, width: width, height: height, near: faces)
                 let person = PersonModel.chance(of: picture, width: width, height: height, quick: true)
                 let parts = PeopleModel.parts(of: picture, width: width, height: height, near: faces)
                 queue.async { [self] in                                       // on its own, so that the camera has its frame back while the pieces are found
-                    let made = chance.flatMap { HairPatch(rgba: rgba, chance: $0, person: person, clothes: parts?.clothes, skin: parts?.skin, width: width, height: height, faces: faces, before: before) }
+                    let made = chance.flatMap { HairPatch(rgba: rgba, chance: $0, person: person, clothes: parts?.clothes, skin: parts?.skin, width: width, height: height, faces: faces, hidden: hidden, before: before) }
                     lock.lock()
                     latest = made.map { ($0, DispatchTime.now().uptimeNanoseconds) }
                     isBusy = false

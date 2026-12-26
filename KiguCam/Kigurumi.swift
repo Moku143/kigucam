@@ -9,8 +9,11 @@ struct Kigurumi {
     /// People further back come first.
     let faces: [(points: FacePoints, light: Light)]
     /// The photo with the mask wearers' own heads painted out, hair and all: a mask is a whole head, and nothing of
-    /// the head it stands for may show round it.
+    /// the head it stands for may show round it. As painted out with no mask in mind; for the one that is worn, the
+    /// pieces are laid out again (`wearing`).
     let bare: CIImage
+    /// What painted them out, and how many of its cells there are to a point of the photo.
+    private let patch: (cells: HairPatch, scale: Double)?
     /// Where those heads were, white on black. Nil when nothing was painted out.
     let hair: CIImage?
     /// Where the wearers' own necks show as skin, white on black, and how their colour differs from that of the cheeks
@@ -24,16 +27,16 @@ struct Kigurumi {
         // turned upright here, so the note that says how to turn it must go, or it would be turned twice
         guard let photo = CIImage(data: photoData, options: [.applyOrientationProperty: true])?.settingProperties([:]) else { return nil }
         let seen = try Self.look(at: photo, VNImageRequestHandler(ciImage: photo, options: [:]), side: 512)
-        let found = seen.small.flatMap { small -> (bare: CIImage, hair: CIImage, neck: Neck?)? in
+        let patch = seen.small.flatMap { small -> (cells: HairPatch, scale: Double)? in
             let heads = seen.faces.map { Wearer($0.points, $0.light) }.filter(\.isWorn).map { small.cells($0.points) }
             let parts = heads.isEmpty ? nil : PeopleModel.parts(of: photo, width: small.width, height: small.height, near: heads)
-            guard !heads.isEmpty, let chance = HairModel.chance(of: photo, width: small.width, height: small.height, near: heads),
-                  let patch = HairPatch(rgba: small.rgba, chance: chance, person: PersonModel.chance(of: photo, width: small.width, height: small.height, quick: false),
-                                        clothes: parts?.clothes, skin: parts?.skin,
-                                        width: small.width, height: small.height, faces: heads) else { return nil }
-            return Self.headless(photo, patch, scale: small.scale)
+            guard !heads.isEmpty, let chance = HairModel.chance(of: photo, width: small.width, height: small.height, near: heads) else { return nil }
+            return HairPatch(rgba: small.rgba, chance: chance, person: PersonModel.chance(of: photo, width: small.width, height: small.height, quick: false),
+                             clothes: parts?.clothes, skin: parts?.skin, width: small.width, height: small.height, faces: heads).map { ($0, small.scale) }
         }
+        let found = patch.flatMap { Self.headless(photo, $0.cells, scale: $0.scale) }
         self.photo = photo
+        self.patch = patch
         faces = seen.faces.sorted { $0.points.size < $1.points.size }
         bare = found?.bare ?? photo
         hair = found?.hair
@@ -45,7 +48,14 @@ struct Kigurumi {
 
     func wearing(_ mask: Mask, size: Double? = nil) -> Data? {
         var wearers = faces.map { Wearer($0.points, $0.light) }
-        return file(Self.dress(bare, neck: neck, &wearers, in: mask, size: size ?? mask.ownSize))
+        let size = size ?? mask.ownSize
+        // What shows of the painted-out heads depends on the mask: the pieces are laid out for this one, at this size.
+        var (bare, neck) = (self.bare, self.neck)
+        if let patch, let hidden = Self.hidden(by: mask, on: wearers, size: size, in: photo, side: 512),
+           let made = Self.headless(photo, patch.cells.hiding(hidden), scale: patch.scale) {
+            (bare, neck) = (made.bare, made.neck)
+        }
+        return file(Self.dress(bare, neck: neck, &wearers, in: mask, size: size))
     }
 
     /// For testing recognition: the photo with what gets painted out shown in pink. Remove before the store release.
@@ -72,7 +82,10 @@ struct Kigurumi {
         var neck: Neck?
         if let small {
             let heads = follower.wearers.filter(\.isWorn).map { small.cells($0.points) }
-            if let now = HairPatch.anchor(of: heads), let patch = watch.patch(of: picture, rgba: small.rgba, width: small.width, height: small.height, faces: heads) {
+            let wearers = follower.wearers
+            if let now = HairPatch.anchor(of: heads),
+               let patch = watch.patch(of: picture, rgba: small.rgba, width: small.width, height: small.height, faces: heads,
+                                       hidden: { hidden(by: mask, on: wearers, size: size, in: picture, side: 256) }) {
                 // The patch was made a few frames ago: it goes where its head has gone since. (A jump is no move:
                 // then somebody else has become the biggest face, and the next patch will know.)
                 var moved = now - patch.anchor
@@ -140,21 +153,16 @@ struct Kigurumi {
 
     // MARK: - Heads
 
-    /// Paints out what a patch covers: with real picture from elsewhere, each piece moved into place as it is and
-    /// faded into the pieces beside it, and where there is none to take, with a soft guess.
+    /// Paints out what a patch covers, with real picture from beside it: every piece moved into place as it is.
+    /// Nil when that cannot be done (no kernel): then the heads stay, which shows, and no blur is put in their place.
     /// - scale: cells of the patch for every point of the picture
     /// - moved: how far the head has moved since the patch was made, in points of the picture, y down
     private static func headless(_ picture: CIImage, _ patch: HairPatch, scale: Double, moved: CGPoint = .zero) -> (bare: CIImage, hair: CIImage, neck: Neck?)? {
-        guard let paint = image(patch.paint, patch.width, 4, CGColorSpace(name: CGColorSpace.sRGB)!, CGImageAlphaInfo.noneSkipLast.rawValue),
-              let cover = image(patch.cover, patch.width, 1, CGColorSpaceCreateDeviceGray(), CGImageAlphaInfo.none.rawValue) else { return nil }
         let e = picture.extent
         let fit = CGAffineTransform(scaleX: 1 / scale, y: 1 / scale).concatenating(CGAffineTransform(translationX: e.minX + moved.x, y: e.minY - moved.y))
+        guard let cover = image(patch.cover, patch.width, 1, CGColorSpaceCreateDeviceGray(), CGImageAlphaInfo.none.rawValue),
+              let fill = copied(picture, from: patch.shift, patch.width, fit, scale: scale) else { return nil }
         let hair = amounts(cover, fit).cropped(to: e)
-        var fill = CIImage(cgImage: paint).clampedToExtent().transformed(by: fit)
-        if let sharp = image(patch.sharp, patch.width, 1, CGColorSpaceCreateDeviceGray(), CGImageAlphaInfo.none.rawValue),
-           let copied = copied(picture, from: patch.shift, patch.width, fit, scale: scale), let level = levelled(copied, by: patch.tint, patch.width, fit) {
-            fill = level.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: fill, kCIInputMaskImageKey: amounts(sharp, fit, exact: true)])
-        }
         let bare = fill.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: picture, kCIInputMaskImageKey: hair])
         let neck = patch.neck.isEmpty ? nil : image(patch.neck, patch.width, 1, CGColorSpaceCreateDeviceGray(), CGImageAlphaInfo.none.rawValue).map {
             Neck(shows: amounts($0, fit).cropped(to: e), hue: SIMD3<Double>(patch.neckHue))
@@ -190,17 +198,23 @@ struct Kigurumi {
         return remap.kernel.apply(extent: e, roiCallback: { index, part in index == 0 ? e : part }, arguments: [picture.clampedToExtent(), amounts(moves, fit, exact: true), reach])
     }
 
-    /// The picture with `tint` added, cell by cell: red, green and blue in linear light, less than nothing for darker.
-    /// Core Image has no filter that adds what may be less than nothing, so: half of each, which is
-    /// (picture + 0.5 + tint) / 2, then twice that less 0.5.
-    static func levelled(_ picture: CIImage, by tint: [SIMD3<Float>], _ width: Int, _ fit: CGAffineTransform) -> CIImage? {
-        guard let more = fine(tint.count, width, each: { SIMD3(repeating: 0.5) + tint[$0] }) else { return nil }
-        // (cell by cell like the moves: across a meeting of two pieces the amounts jump as the pieces do)
-        return picture.applyingFilter("CIDissolveTransition", parameters: ["inputTargetImage": amounts(more, fit, exact: true), "inputTime": 0.5])
-            .applyingFilter("CIColorMatrix", parameters: [
-                "inputRVector": CIVector(x: 2, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: 2, z: 0, w: 0),
-                "inputBVector": CIVector(x: 0, y: 0, z: 2, w: 0), "inputBiasVector": CIVector(x: -0.5, y: -0.5, z: -0.5, w: 0),
-            ])
+    /// How much of each cell of the small copy the masks will hide, 0...255: where each mask's picture goes, how
+    /// opaque it is there. Nil when nobody wears one. (As the display shows it, so a half is about 188.)
+    static func hidden(by mask: Mask, on wearers: [Wearer], size: Double, in picture: CIImage, side: Double) -> [UInt8]? {
+        var shapes: CIImage?
+        for wearer in wearers where wearer.isWorn {
+            guard let place = mask.place(on: wearer.points, mirrored: wearer.mirrored, size: size, keeping: wearer.view), let head = mask.picture(place.view) else { continue }
+            // (red, green and blue all say what alpha said, and nothing is see-through)
+            let shape = head.applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 1), "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+                "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 1), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+                "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            ]).transformed(by: transform(place, head: head, photo: picture))
+            shapes = shapes.map { shape.applyingFilter("CIMaximumCompositing", parameters: [kCIInputBackgroundImageKey: $0]) } ?? shape
+        }
+        guard let shapes else { return nil }
+        let small = thumbnail(of: shapes.composited(over: CIImage(color: .black)).cropped(to: picture.extent), side: side)
+        return stride(from: 0, to: small.rgba.count, by: 4).map { small.rgba[$0] }
     }
 
     private static func image<T>(_ cells: [T], _ width: Int, _ each: Int, _ space: CGColorSpace, _ info: UInt32) -> CGImage? {
@@ -225,7 +239,7 @@ struct Kigurumi {
 
     /// Takes each point of a picture from somewhere else, as a second picture says (Tools/remap). Core Image's own
     /// displacement filter cannot do this: it ignores a map that is the same everywhere. Nil when no kernel can be
-    /// made; then heads are painted out with the soft guess only.
+    /// made; then heads are not painted out.
     static let remap: (kernel: CIKernel, isMetal: Bool)? = {
         #if targetEnvironment(simulator)
         let made = "iphonesimulator"
